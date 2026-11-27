@@ -2,6 +2,7 @@ package pdsync
 
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.CancellationException
 import org.junit.jupiter.api.Test
 import kotlin.test.*
 
@@ -35,6 +36,16 @@ class DesktopSelectedRestoreConfirmationTest {
   assertFalse(consent.isCurrent(session, account, history(), "old-save", true))
   assertFalse(consent.isCurrent(Any(), account, observed, "old-save", true))
   assertFalse(consent.isCurrent(session, account.copy(username = "other-account"), observed, "old-save", true))
+ }
+
+ @Test fun failedOrCanceledFilePreflightNeverBecomesAnExecutableResult() {
+  assertNull(desktopRestorePreflightIssue {})
+  assertEquals("JAR not found", desktopRestorePreflightIssue { error("JAR not found") })
+  assertFalse(desktopRestorePreflightIssue { throw IllegalStateException() }.isNullOrBlank())
+  assertFalse(desktopRestorePreflightIssue { error("") }.isNullOrBlank())
+  assertFailsWith<CancellationException> {
+   desktopRestorePreflightIssue { throw CancellationException("stale read") }
+  }
  }
 
  @Test fun productionFlowShowsOnlyOverwriteAndKeepsCancellationAndRepeatGuards() {

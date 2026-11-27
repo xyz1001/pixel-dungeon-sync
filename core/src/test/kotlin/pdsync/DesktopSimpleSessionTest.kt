@@ -125,6 +125,36 @@ class DesktopSimpleSessionTest {
   java.util.zip.ZipOutputStream(out).use {it.putNextEntry(java.util.zip.ZipEntry("../game.dat"));it.write(1);it.closeEntry()}
   assertFailsWith<IllegalArgumentException>{SimpleSaveProtocol.restoreEntries(out.toByteArray(),Shattered)}
  }
+ @Test fun productionRestoreAcceptsAnyWriterAndUnknownManualJar() {
+  val jar=temp.resolve("selected.jar");Files.writeString(jar,"readable unknown jar")
+  val root=Files.createDirectories(temp.resolve("production-game/game1")).parent
+  Files.writeString(root.resolve("game1/game.dat"),"initial")
+  val desktop=DesktopSimpleSession(AppConfig(saveRoot=root.toString(),targetGame=jar.toString()),temp.resolve("production-state"),suppliedStore=Memory())
+  for (value in listOf("""{"version":1}""","""{"version":999999}""","""{"init_ver":922}""","not parseable")) {
+   edit(desktop,value)
+   val id=put(desktop).commit.id
+   desktop.readHomeHistory(transport(),true)
+   edit(desktop,"different")
+   desktop.restoreCloudHistory(id,transport(),true,null){true}
+   assertEquals(value,Files.readString(root.resolve("game1/game.dat")))
+  }
+ }
+
+ @Test fun productionPolicyVerifiesArchiveAndPackageButIgnoresVersionMetadata() {
+  val jar=temp.resolve("selected.jar");Files.writeString(jar,"unknown")
+  val root=Files.createDirectories(temp.resolve("policy-game/game1")).parent
+  Files.writeString(root.resolve("game1/game.dat"),"not parseable")
+  val snapshot=Snapshots.capture(root,Shattered,"demo","",null)
+  val mismatched=snapshot.copy(manifest=snapshot.manifest.copy(saveVersions=SaveVersions(mapOf("game1" to 123))))
+  ShatteredProfileVersions.checkRestore(mismatched,jar.toString())
+  assertFailsWith<IllegalArgumentException> {
+   ShatteredProfileVersions.checkRestore(mismatched.copy(manifest=mismatched.manifest.copy(gamePackage="other.game")),jar.toString())
+  }
+  assertFailsWith<IllegalArgumentException> {
+   ShatteredProfileVersions.checkRestore(mismatched.copy(zip=byteArrayOf(1,2,3)),jar.toString())
+  }
+  assertFailsWith<IllegalArgumentException> { ShatteredProfileVersions.checkRestore(mismatched,temp.resolve("missing.jar").toString()) }
+ }
  @Test fun latest404IsKnownEmptyButAuthenticationAndServiceFailureAreNotEmpty() {
   okhttp3.mockwebserver.MockWebServer().use {server->
    server.start()

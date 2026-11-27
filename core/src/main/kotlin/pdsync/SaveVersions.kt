@@ -46,9 +46,6 @@ object ShatteredVersions {
  private const val MAX_JAR_EXPANDED_BYTES = 512L * 1024 * 1024
  private const val MAX_JAR_ENTRIES = 50_000
  private const val MAX_JAR_MANIFEST_BYTES = 64 * 1024
- // Compatibility policies, not a selection allowlist. Other identified versions can be selected.
- // 3.3.8 GamesInProgress.check rejects <802; 4.0.2 rejects <850.
- private val supportedReleases = mapOf("3.3.8" to (896 to 802), "4.0.2" to (922 to 850))
  private const val MAIN_CLASS = "com.shatteredpixel.shatteredpixeldungeon.desktop.DesktopLauncher"
  private val gameData = Regex("(game[0-9]+)/game\\.dat")
  private val slotPath = Regex("(game[0-9]+)(?:/.*)?")
@@ -148,16 +145,10 @@ object ShatteredVersions {
   }
   val code = positiveInteger(attributes["implementation-version"] ?: "")
    ?: throw IllegalArgumentException(CoreMessages.GAME_MANIFEST_HAS_NO_VALID_INTEGER_INTERNAL_VERSION.text())
-  val supported = supportedReleases[display]
-  require(supported == null || supported.first == code) {
-   CoreMessages.GAME_VERSION_INFORMATION_IS_INCONSISTENT_1_S_HAS_KNOWN_INTERNAL_VERSION_2_S_BUT_THE_M.text(display, supported?.first, code)
-  }
-  val minimum = supported?.second
   // Retain a content fingerprint only to detect replacement after selection, never as an allowlist.
   val digest = hash(bytes)
-  return TargetGame(checked.toString(), display, code, digest, true, minimum,
-   if (minimum != null) CoreMessages.SHATTERED_1_S_IDENTIFIED_INTERNAL_VERSION_2_S_SUPPORTED_RESTORE_VERSIONS_3_S_4_S.text(display, code, minimum, code)
-   else CoreMessages.SHATTERED_1_S_IDENTIFIED_INTERNAL_VERSION_2_S_AND_CAN_BE_SELECTED_ITS_RESTORE_COMPATI.text(display, code))
+  return TargetGame(checked.toString(), display, code, digest, true, null,
+   CoreMessages.VALIDATION_IDENTIFIED_GAME_TARGET_1_S.text("Shattered $display ($code)"))
  }
 
  fun requireCompatible(info: SaveVersions, target: TargetGame) {

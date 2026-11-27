@@ -5,7 +5,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
 import kotlin.test.*
-import kotlinx.coroutines.CancellationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -118,16 +117,6 @@ class DesktopConflictDialogTest {
   assertTrue(home)
   assertEquals(2L, current.generation)
   interactions.dispose()
- }
-
- @Test fun failedOrCanceledCompatibilityReadNeverBecomesAnExecutableResult() {
-  assertNull(desktopConflictCompatibilityIssue {})
-  assertEquals("incompatible", desktopConflictCompatibilityIssue { error("incompatible") })
-  assertFalse(desktopConflictCompatibilityIssue { throw IllegalStateException() }.isNullOrBlank())
-  assertFalse(desktopConflictCompatibilityIssue { error("") }.isNullOrBlank())
-  assertFailsWith<CancellationException> {
-   desktopConflictCompatibilityIssue { throw CancellationException("stale read") }
-  }
  }
 
  @Test fun ordinaryUploadStillDispatchesDirectlyAndConflictUsesAnInactiveHomeBackdrop() {

@@ -33,9 +33,14 @@ data class SaveSummary(val slots: Map<String,String?>, val plays: Int?, val file
    }.getOrNull() }
    return SaveSummary(versions.runs.keys.associateWith { slot -> bytes.keys.filter { it.startsWith("$slot/") }.mapNotNull(modifiedAt).maxOrNull() },plays,bytes.size)
   }
-  fun read(root: Path): SaveSummary {
+  @JvmOverloads
+  fun read(root: Path, allowUnknownVersion: Boolean = false): SaveSummary {
    val read=Snapshots.readLocal(root,Shattered)
-   return fromVerifiedEntries(read.entries) { name -> read.fingerprint.metadata[name]?.modified?.toInstant()?.toString() }
+   val versions = try { ShatteredVersions.detect(read.entries) } catch (failure: IllegalArgumentException) {
+    if (!allowUnknownVersion) throw failure
+    SaveVersions()
+   }
+   return fromVerifiedEntries(read.entries, versions) { name -> read.fingerprint.metadata[name]?.modified?.toInstant()?.toString() }
   }
  }
 }

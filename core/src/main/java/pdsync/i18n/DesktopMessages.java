@@ -89,7 +89,6 @@ public final class DesktopMessages {
     public static final UiText SAVE_INFORMATION_NOT_UPDATED_PLEASE_TRY_AGAIN = new UiText("desktop.save_information_not_updated_please_try_again", "存档信息未更新，请重试。", "Save information not updated. Please try again.");
     public static final UiText GAME_FILE_UNAVAILABLE_PLEASE_SELECT_IT_AGAIN = new UiText("desktop.game_file_unavailable_please_select_it_again", "游戏文件不可用，请重新选择。", "Game file unavailable. Please select it again.");
     public static final UiText CANNOT_READ_SAVES_PLEASE_CHECK_AGAIN = new UiText("desktop.cannot_read_saves_please_check_again", "无法读取存档，请重新检查。", "Cannot read saves. Please check again.");
-    public static final UiText RESTORING_IS_NOT_SUPPORTED_FOR_THIS_GAME_VERSION_YET = new UiText("desktop.restoring_is_not_supported_for_this_game_version_yet", "此游戏版本暂不支持恢复。", "Restoring is not supported for this game version yet.");
     public static final UiText LOOKING_FOR_GAMES = new UiText("desktop.looking_for_games", "正在查找游戏…", "Looking for games…");
     public static final UiText SEARCH_INCOMPLETE_SELECT_THE_GAME_MANUALLY = new UiText("desktop.search_incomplete_select_the_game_manually", "查找未完成，请手动选择游戏。", "Search incomplete. Select the game manually.");
     public static final UiText SELECT_THE_GAME_TO_USE = new UiText("desktop.select_the_game_to_use", "请选择要使用的游戏。", "Select the game to use.");
@@ -135,7 +134,6 @@ public final class DesktopMessages {
     public static final UiText CHECKING_THE_DEFAULT_SAVE_LOCATION = new UiText("desktop.checking_the_default_save_location", "正在检查默认存档位置…", "Checking the default save location…");
     public static final UiText SELECT_THE_OFFICIAL_GAME_JAR_IN_SETTINGS = new UiText("desktop.select_the_official_game_jar_in_settings", "请在设置中选择官方游戏 JAR", "Select the official game JAR in Settings");
     public static final UiText ESTABLISHING_A_LOCAL_OBSERVATION_BASELINE = new UiText("desktop.establishing_a_local_observation_baseline", "正在建立本地观察基线…", "Establishing a local observation baseline…");
-    public static final UiText VERIFYING_THE_ACTUAL_VERSION = new UiText("desktop.verifying_the_actual_version", "正在校验实际版本…", "Verifying the actual version…");
     public static final UiText SAVE_CONTENTS_HAVE_NOT_BEEN_CHECKED = new UiText("desktop.save_contents_have_not_been_checked", "存档内容待检查。", "Save contents have not been checked.");
     public static final UiText CHECKING_FOR_SAVE_CHANGES = new UiText("desktop.checking_for_save_changes", "正在检查存档变化。", "Checking for save changes.");
     public static final UiText CANNOT_READ_THE_DEFAULT_SAVE_FOLDER = new UiText("desktop.cannot_read_the_default_save_folder", "无法读取默认存档目录", "Cannot read the default save folder");

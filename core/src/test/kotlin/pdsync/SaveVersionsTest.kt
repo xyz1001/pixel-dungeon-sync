@@ -121,33 +121,36 @@ class SaveVersionsTest {
  @Test fun consistentMetadataIsSelectableWithoutAChecksumAllowlist() {
   val found = ShatteredVersions.target(jar())
   assertEquals("4.0.2", found.displayVersion); assertEquals(922, found.versionCode)
-  assertTrue(found.trusted); assertEquals(850, found.minimumSaveVersion)
-  ShatteredVersions.requireCompatible(detect("""{"version":922}"""), found)
+   assertTrue(found.trusted); assertNull(found.minimumSaveVersion)
   val changed = ShatteredVersions.target(jar(entries = mapOf(launcher to byteArrayOf(1), "extra-resource" to byteArrayOf(2))))
   assertNotEquals(found.sha256, changed.sha256) // Fingerprint changes, selection does not.
   assertTrue(changed.trusted); assertEquals(found.minimumSaveVersion, changed.minimumSaveVersion)
  }
 
- @Test fun user338ManifestIsIdentifiedAndRestorationChecksItsOwnRange() {
+  @Test fun user338ManifestIsIdentifiedWithoutRestoreRange() {
   val found = ShatteredVersions.target(jar(manifest().replace("4.0.2", "3.3.8").replace("922", "896")))
   assertTrue(found.trusted); assertEquals("3.3.8", found.displayVersion)
-  assertEquals(896, found.versionCode); assertEquals(802, found.minimumSaveVersion)
-  ShatteredVersions.requireCompatible(SaveVersions(mapOf("game1" to 802, "game2" to 896)), found)
-  for (version in listOf(801, 897, 922)) {
-   assertFailsWith<IllegalArgumentException> { ShatteredVersions.requireCompatible(SaveVersions(mapOf("game1" to version)), found) }
-  }
+   assertEquals(896, found.versionCode); assertNull(found.minimumSaveVersion)
  }
 
- @Test fun unknownReleaseIsSelectableButDoesNotAcquireGuessedCompatibility() {
+   @Test fun manual403SelectionHasNoRestoreRange() {
+   val path = jar(manifest().replace("4.0.2", "4.0.3").replace("922", "932"))
+   val found = assertNotNull(ShatteredInstallationDiscovery().validateJar(path).target)
+   assertTrue(found.trusted); assertEquals("4.0.3", found.displayVersion)
+    assertEquals(932, found.versionCode); assertNull(found.minimumSaveVersion)
+  }
+
+  @Test fun unknownReleaseIsSelectableButDoesNotAcquireGuessedCompatibility() {
   val found = ShatteredVersions.target(jar(manifest().replace("4.0.2", "5.0-custom").replace("922", "1000")))
   assertTrue(found.trusted); assertNull(found.minimumSaveVersion)
-  assertContains(found.reason, "暂不支持恢复")
+   assertFalse(found.reason.contains("暂不支持恢复"))
   assertFailsWith<IllegalArgumentException> { ShatteredVersions.requireCompatible(SaveVersions(mapOf("game1" to 1000)), found) }
  }
 
- @Test fun contradictoryReleaseAndBuildAreRejectedWithAnExplanation() {
-  for (text in listOf(manifest().replace("4.0.2", "3.3.8"), manifest().replace("922", "896"))) {
-   assertContains(assertFailsWith<IllegalArgumentException> { ShatteredVersions.target(jar(text)) }.message.orEmpty(), "版本信息不一致")
+  @Test fun releaseAndBuildAreDescriptiveEvenWhenPreviouslyContradictory() {
+   for (text in listOf(manifest().replace("4.0.2", "3.3.8"), manifest().replace("922", "896"),
+    manifest().replace("4.0.2", "4.0.3"))) {
+    assertTrue(ShatteredVersions.target(jar(text)).trusted)
   }
  }
 

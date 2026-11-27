@@ -30,7 +30,7 @@ class DiscoveryCopyTest {
   assertContains(DiscoveryCopy.game(result(), null), "未找到游戏")
   assertContains(DiscoveryCopy.game(result(2), null), "请选择要使用的游戏")
   assertContains(DiscoveryCopy.game(result(1), null), "请确认游戏")
-  assertContains(DiscoveryCopy.game(result(1, trusted = false), target.copy(trusted = false)), "无法识别游戏")
+  assertContains(DiscoveryCopy.game(result(1, trusted = false), null), "无法识别游戏")
   assertContains(DiscoveryCopy.game(null, null), "正在查找游戏")
  }
  @Test fun existingDirectoryDoesNotClaimSaveContentsWereFound() {
@@ -50,10 +50,16 @@ class DiscoveryCopyTest {
   assertContains(message, "尚未检查")
   assertFalse(message.contains("未找到"))
  }
- @Test fun identifiedUnknownCompatibilityDoesNotClaimRestoreSupportOrOfficialAuthentication() {
-  val message = DiscoveryCopy.game(result(1), target.copy(minimumSaveVersion = null))
-  assertFalse(message.contains("未找到"))
-  assertContains(message, "暂不支持恢复")
-  assertFalse(message.contains("官方")); assertFalse(message.contains("可信"))
+ @Test fun identifiedGameWithoutAKnownSaveVersionHasNoWarning() {
+  assertEquals("", DiscoveryCopy.game(result(1), target.copy(minimumSaveVersion = null)))
+ }
+
+ @Test fun manualSelectionOfUnknownSourceHasNoWarningAtAnyVersionEvenWithoutDiscovery() {
+  for (version in listOf(0, 1, Int.MAX_VALUE)) {
+   val selected = target.copy(trusted = false, displayVersion = "custom-$version",
+    versionCode = version, minimumSaveVersion = null)
+   assertEquals("", DiscoveryCopy.game(null, selected))
+   assertEquals("", DiscoveryCopy.game(result(1, trusted = false), selected))
+  }
  }
 }

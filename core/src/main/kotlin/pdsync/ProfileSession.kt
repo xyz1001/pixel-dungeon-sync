@@ -184,16 +184,13 @@ object ShatteredProfileVersions : ProfileVersions {
   candidate.target ?: throw IllegalArgumentException(candidate.reason)
  }
  override fun checkRestore(snapshot: Snapshot, targetPath: String) {
-  val actual = ShatteredVersions.detect(Snapshots.verify(snapshot, Shattered))
-  checkRestore(snapshot,targetPath,actual)
+  Snapshots.verify(snapshot, Shattered)
+  checkRestoreIdentity(snapshot, targetPath)
  }
- override fun checkRestore(verified:VerifiedSnapshot,targetPath:String)=checkRestore(verified.snapshot,targetPath,verified.saveVersions)
- private fun checkRestore(snapshot:Snapshot,targetPath:String,actual:SaveVersions) {
-  snapshot.manifest.saveVersions?.let { require(it == actual) { CoreSessionMessages.SNAPSHOT_VERSION_METADATA_DOES_NOT_MATCH_THE_SAVE_CONTENTS.text() } }
+ override fun checkRestore(verified: VerifiedSnapshot, targetPath: String) = checkRestoreIdentity(verified.snapshot, targetPath)
+ private fun checkRestoreIdentity(snapshot: Snapshot, targetPath: String) {
   require(recordedGamePackage(snapshot.manifest) == GameCloudIdentity.SHATTERED_PACKAGE) { CoreSessionMessages.THE_SNAPSHOT_BELONGS_TO_A_DIFFERENT_GAME_PACKAGE_AND_CANNOT.text() }
-  val target = if (targetPath.isBlank()) error(CoreSessionMessages.SELECT_THE_TARGET_GAME_JAR_FIRST_THE_INSTALLED_GAME_VERSION.text())
-   else ShatteredVersions.target(java.nio.file.Paths.get(targetPath))
-  ShatteredVersions.requireCompatible(actual, target)
+  requireNotNull(target(targetPath)) { CoreSessionMessages.SELECT_THE_TARGET_GAME_JAR_FIRST.text() }
  }
 }
 

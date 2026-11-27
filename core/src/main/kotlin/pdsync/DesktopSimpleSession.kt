@@ -36,8 +36,10 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
  private fun baseline():String?=if(java.nio.file.Files.exists(baselinePath))java.nio.file.Files.readString(baselinePath) else null
  fun syncHistory(previous:SyncHistory?=null):SyncHistory {
    val read=Snapshots.readLocal(root,adapter);val files=read.fingerprint.files
+   // The display summary is optional when the verified bytes lack a recognizable save version.
+   val summary=if(files.isEmpty())null else try { SaveSummary.readVerified(root,read.entries) } catch (_: IllegalArgumentException) { null }
    return SyncHistory(CommitGraph(emptyMap(),emptyMap()),baseline(),files,currentName.takeIf {currentNameHash==contentSha256(files)}.orEmpty(),
-   if(files.isEmpty())null else SaveSummary.readVerified(root,read.entries),nodes.associate {it.hashId to it.name},
+    summary,nodes.associate {it.hashId to it.name},
     simple=SimpleHistory(nodes,latest,files.takeIf {it.isNotEmpty()}?.let(::contentSha256),
      read.entries.keys.takeIf {it.isNotEmpty()}?.let {keys->runCatching {
       keys.map {key->read.fingerprint.metadata.getValue(key).also {require(!it.directory)}.modified.toInstant()}.maxOrNull()?.toString()

@@ -105,7 +105,7 @@ class InstalledGameDiscoveryTest {
   assertTrue(scanner.discover().trustedTargets.isEmpty()); assertFalse(Files.exists(marker))
  }
 
- @Test fun manualSelectionAcceptsUnknownReadableFilesWithoutRestoreCompatibility() {
+  @Test fun manualSelectionAcceptsUnknownReadableJarFiles() {
   val scanner = ShatteredInstallationDiscovery(context(), emptyList())
   val toolkit = temp.resolve("toolkit.jar")
   ZipOutputStream(Files.newOutputStream(toolkit)).use { zip ->
@@ -130,7 +130,7 @@ class InstalledGameDiscoveryTest {
    val found = assertNotNull(scanner.validateJar(path).target)
    assertFalse(found.trusted); assertEquals(0, found.versionCode); assertNull(found.minimumSaveVersion)
    assertEquals(64, found.sha256.length)
-   assertFailsWith<IllegalArgumentException> { ShatteredVersions.requireCompatible(SaveVersions(mapOf("game1" to 887)), found) }
+    assertNotNull(ShatteredProfileVersions.target(path.toString()))
   }
   assertNull(scanner.validateJar(temp.resolve("missing.jar")).target)
  }

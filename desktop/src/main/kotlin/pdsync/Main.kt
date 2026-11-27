@@ -38,7 +38,7 @@ private data class LoadedProfile(val session: DesktopSimpleSession, val history:
 private val green = Color(0xFF326650)
 private val muted = Color(0xFF657069)
 
-/** Retained modal callbacks and compatibility results belong to one observed account/session. */
+/** Retained modal callbacks belong to one observed account/session. */
 internal data class DesktopConflictDialogOwner(
  val generation: Long,
  val session: Any?,
@@ -50,8 +50,8 @@ internal data class DesktopConflictDialogOwner(
    session === current.session && config == current.config && conflict === current.conflict
 }
 
-/** A failed/canceled read can never be represented by the null that enables overwrite. */
-internal fun desktopConflictCompatibilityIssue(check: () -> Unit): String? = try {
+/** A failed/canceled preflight can never be represented by the null that enables restore. */
+internal fun desktopRestorePreflightIssue(check: () -> Unit): String? = try {
  check()
  null
 } catch (failure: CancellationException) {
@@ -209,7 +209,7 @@ internal fun runSyncApplication(
   fun conflictOwner() = DesktopConflictDialogOwner(pageGeneration, session, config, conflict)
   fun reconcileHomeSelection(retainExplicit: Boolean = true) {
    val next = desktopHomeSelection(graphHistory, selected, selectedByUser && retainExplicit)
-   if (next.snapshotId != selected) restoreIssue = DesktopMessages.VERIFYING_THE_ACTUAL_VERSION.text()
+   if (next.snapshotId != selected) restoreIssue = DesktopMessages.CHECKING_SAVES.text()
    selected = next.snapshotId; selectedByUser = next.explicit
   }
 
@@ -964,13 +964,15 @@ internal fun runSyncApplication(
    }
   }
   LaunchedEffect(session, selected, busy, graphHistory, targetInfo, config, pageGeneration) {
-   restoreIssue = DesktopMessages.VERIFYING_THE_ACTUAL_VERSION.text()
+   restoreIssue = DesktopMessages.CHECKING_SAVES.text()
    val manager = session; val id = selected
    val owner = config; val generation = pageGeneration; val target = targetInfo; val observedHistory = graphHistory
    if (manager != null && id != null && !busy) {
     val issue = withContext(Dispatchers.IO) {
-     val cloud=observedHistory?.cloud?.firstOrNull {it.snapshot.id==id}
-     runCatching { if(cloud==null)manager.checkRestore(id) else cloud.snapshot.saveVersions?.let {ShatteredVersions.requireCompatible(it,requireNotNull(target){DesktopMessages.SELECT_A_GAME.text()})} }.exceptionOrNull()?.message
+     desktopRestorePreflightIssue {
+      requireNotNull(target) { DesktopMessages.SELECT_A_GAME.text() }
+      manager.checkRestore(id)
+     }
     }
     if (!appClosed && !busy && session === manager && selected == id && config == owner &&
      pageGeneration == generation && targetInfo == target && graphHistory === observedHistory) restoreIssue = issue
@@ -1116,7 +1118,7 @@ internal fun runSyncApplication(
         override fun selectSnapshot(snapshotId: String) {
          val current = homeState()
          if (current.canInteract && current.history?.nodes?.any { it.selectable && it.snapshotId == snapshotId } == true) {
-          if (selected != snapshotId) restoreIssue = DesktopMessages.VERIFYING_THE_ACTUAL_VERSION.text()
+          if (selected != snapshotId) restoreIssue = DesktopMessages.CHECKING_SAVES.text()
           homeSelectionGeneration++
           selected = snapshotId; selectedByUser = true
          }

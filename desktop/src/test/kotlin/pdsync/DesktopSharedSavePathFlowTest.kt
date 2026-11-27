@@ -70,6 +70,21 @@ class DesktopSharedSavePathFlowTest {
   assertFalse(root.resolve("rankings.dat").exists())
  }
 
+ @Test fun unreadableWriterVersionDoesNotBlockPathButIncompleteSlotStillDoes() {
+  val root = saves("unknown-writer")
+  root.resolve("game1/game.dat").writeText("""{"version":"custom"}""")
+  val adapter = adapter(root)
+  inspect(adapter)
+  assertTrue(adapter.state.canContinue)
+  assertEquals(2, assertNotNull(adapter.state.summary).files)
+
+  Files.delete(root.resolve("game1/game.dat"))
+  root.resolve("game1/depth1.dat").writeText("incomplete")
+  val incomplete = adapter(root)
+  inspect(incomplete)
+  assertFalse(incomplete.state.canContinue)
+ }
+
  @Test fun nextJoinsPendingReadWithoutRevisionChangeAndCompletionPersistsOnlyOnce() {
   val root = saves("queued")
   val adapter = adapter(root)
