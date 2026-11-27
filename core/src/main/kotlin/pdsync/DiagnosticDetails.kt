@@ -96,10 +96,15 @@ class DiagnosticDetails private constructor(values: Map<Field, String>) {
   @SerialName("helperReadSnapshotVersion") HELPER_READ_SNAPSHOT_VERSION,
   @SerialName("helperRestoreResultVersion") HELPER_RESTORE_RESULT_VERSION,
   @SerialName("helperReadSnapshotCapability") HELPER_READ_SNAPSHOT_CAPABILITY,
-  @SerialName("helperRestoreResultCapability") HELPER_RESTORE_RESULT_CAPABILITY
+  @SerialName("helperRestoreResultCapability") HELPER_RESTORE_RESULT_CAPABILITY,
+  @SerialName("namespaceRole") NAMESPACE_ROLE,
+  @SerialName("namespaceReason") NAMESPACE_REASON,
+  @SerialName("namespaceRule") NAMESPACE_RULE
  }
  enum class Mode { ROOT_DIRECT, EMBEDDED_BRIDGE, LEGACY_HELPER_BRIDGE, DESKTOP, UNKNOWN }
  enum class NetworkTarget { DAV, OFFICIAL_AUTH, ENTITLEMENT, ASSET, UNKNOWN }
+ enum class NamespaceRole { ROOT, GAME, PROFILE, SAVES }
+ enum class NamespaceRule { PARTIAL_HEADERS, BODY_LIMIT, XML_MULTISTATUS, RESPONSE_COUNT, RESPONSE_SHAPE, HREF_SHAPE, HREF_UNSAFE, HREF_MISMATCH, STATUS_SHAPE, PROPERTY_SHAPE, RESOURCE_TYPE_SHAPE, OTHER }
  enum class FailureSource {
   PACKAGE_TRUST, PROVIDER_ACQUIRE, HELPER_ACTIVATION, IPC_CALL, IPC_CLOSE, PROTOCOL_REPLY,
   SAVE_READINESS, TARGET_IDENTITY, EXPORT, RESTORE, RECOVERY, ROOT, LOCAL_SAVE,
@@ -186,6 +191,9 @@ class DiagnosticDetails private constructor(values: Map<Field, String>) {
    flag(Field.TRANSPORT_THREAD_INTERRUPTED,interrupted)
   }
   fun networkTarget(value: NetworkTarget): Builder = token(Field.NETWORK_TARGET, value.name)
+  fun namespaceRole(value: NamespaceRole): Builder = token(Field.NAMESPACE_ROLE, value.name)
+  fun namespaceReason(value: NamespaceFailureReason): Builder = token(Field.NAMESPACE_REASON, value.name)
+  fun namespaceRule(value: NamespaceRule): Builder = token(Field.NAMESPACE_RULE, value.name)
   fun syncCompare(value: String?): Builder = token(Field.SYNC_COMPARE, value)
   fun syncDecision(value: String?): Builder = token(Field.SYNC_DECISION, value)
   fun syncBlockReason(value: String?): Builder = token(Field.SYNC_BLOCK_REASON, value)
@@ -315,7 +323,10 @@ class DiagnosticDetails private constructor(values: Map<Field, String>) {
    Field.CONNECTION_ROUTE -> setOf("NO_CONNECTION","REUSED","CONNECT_ATTEMPTED","MIXED","UNKNOWN")
    Field.CONNECTION_PROTOCOL -> setOf("HTTP_1_0","HTTP_1_1","H2","H2_PRIOR_KNOWLEDGE","QUIC","SPDY_3","UNKNOWN")
    Field.TRANSPORT_MESSAGE_PATTERN -> TransportFailureKind.MessagePattern.values().map {it.name}.toSet()
-   Field.NETWORK_TARGET -> NetworkTarget.entries.map { it.name }.toSet()
+    Field.NETWORK_TARGET -> NetworkTarget.entries.map { it.name }.toSet()
+   Field.NAMESPACE_ROLE -> NamespaceRole.entries.map { it.name }.toSet()
+   Field.NAMESPACE_REASON -> NamespaceFailureReason.entries.map { it.name }.toSet()
+   Field.NAMESPACE_RULE -> NamespaceRule.entries.map { it.name }.toSet()
    Field.FAILURE_SOURCE -> FailureSource.entries.map { it.name }.toSet()
    Field.SYNC_COMPARE, Field.SYNC_DECISION -> compareStates
    Field.SYNC_BLOCK_REASON -> blockReasons

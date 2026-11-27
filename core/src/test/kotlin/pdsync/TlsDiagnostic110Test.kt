@@ -45,11 +45,11 @@ class TlsDiagnostic110Test {
    val setup=ConnectionSetup(AppConfig(endpoint="https://example.invalid/",profile="test",username="synthetic"),"synthetic",probe={throw wrapped})
    val result=assertIs<ConnectionTestResult.Failure>(setup.connect())
    assertEquals(DiagnosticFailure.TLS,result.diagnosticFailure)
-   val status=pdsync.android.app.AndroidSyncFacade.ConnectionStatus(false,result.message,false,result.diagnosticFailure)
+   val status=pdsync.android.app.AndroidSyncFacade.ConnectionStatus(false,result.message,result.diagnosticFailure)
    val outer=assertFailsWith<ConnectionDiagnosticException>{status.requireSuccess("unchanged UI message")}
    assertEquals("unchanged UI message",outer.message)
    assertEquals(DiagnosticFailure.TLS,DiagnosticLog.classify(outer));assertNull(outer.cause)
-   pdsync.android.app.AndroidSyncFacade.ConnectionStatus(true,"ready",false).requireSuccess("unused")
+   pdsync.android.app.AndroidSyncFacade.ConnectionStatus(true,"ready").requireSuccess("unused")
   } finally {http.connectionPool.evictAll();http.dispatcher.executorService.shutdown()}
  }
 

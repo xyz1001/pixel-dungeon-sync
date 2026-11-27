@@ -191,14 +191,22 @@ class AndroidFacadeReconstructionTest {
             val actualConnection = AndroidConnection(server.url("/").toString(), "", "", "hero")
             val facade = AndroidSyncFacade(temp.resolve("fresh-built-in"), actualConnection, bridge, identity)
             assertTrue(facade.connect().isSuccess)
+            val setupRequests = List(server.requestCount) { server.takeRequest() }
+            assertTrue(setupRequests.any { it.method == "PROPFIND" })
+            assertTrue(setupRequests.all { it.method in setOf("PROPFIND", "MKCOL") })
+            assertTrue(setupRequests.filter { it.method == "PROPFIND" }.all { it.getHeader("Depth") == "0" })
+            assertEquals(listOf("/${identity.namespace}/", "/${identity.namespace}/hero/", "/${identity.namespace}/hero/saves/"),
+                setupRequests.filter { it.method == "MKCOL" }.map { it.path })
+            assertEquals(0, bridge.exports)
+            assertEquals(0, bridge.targets)
             val comparison = facade.inspect()
             assertEquals("LOCAL_ONLY", comparison.kind)
             assertEquals(2, comparison.localFileCount)
             assertTrue(comparison.remoteVersions.isEmpty())
-            val requests = List(server.requestCount) { server.takeRequest() }
-            assertEquals(listOf("/${identity.namespace}/", "/${identity.namespace}/hero/", "/${identity.namespace}/hero/saves/"),
-                requests.filter { it.method == "MKCOL" }.map { it.path })
-            assertTrue(requests.all { it.method in setOf("PROPFIND", "MKCOL", "GET") })
+            val requests = List(server.requestCount - setupRequests.size) { server.takeRequest() }
+            assertTrue(requests.any { it.method == "GET" && it.path?.endsWith("/latest") == true })
+            assertTrue(requests.all { it.method in setOf("PROPFIND", "GET") })
+            assertTrue(bridge.exports > 0)
             assertEquals(0, bridge.restores)
         }
     }

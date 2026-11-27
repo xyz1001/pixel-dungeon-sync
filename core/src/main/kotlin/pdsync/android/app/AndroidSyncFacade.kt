@@ -69,7 +69,7 @@ class AndroidSyncFacade internal constructor(
  private val session by lazy { AppendProfileSession(config,state,adapter,versions) { "Android" } }
  private val mirrorStopped:()->Boolean={verifiedTarget();true}
 
- class ConnectionStatus(val isSuccess:Boolean,val message:String,val hasRemote:Boolean,private val diagnosticFailure:DiagnosticFailure=DiagnosticFailure.OTHER) {
+ class ConnectionStatus(val isSuccess:Boolean,val message:String,private val diagnosticFailure:DiagnosticFailure=DiagnosticFailure.OTHER) {
   fun requireSuccess(failureMessage:String) {if(!isSuccess)throw ConnectionDiagnosticException(failureMessage,diagnosticFailure)}
  }
  class Version(val snapshotId:String,val commitId:String?,val displayName:String,val versionSummary:String,val fileCount:Int,val capturedAt:String?,val deviceLabel:String?,val isTip:Boolean,val reason:String) {
@@ -99,13 +99,10 @@ class AndroidSyncFacade internal constructor(
  @Serializable private data class RestoreJournal(val schema:Int=2,val profileScope:String,val gameSourceIdentity:String,val gamePackage:String,val installedApkSha256:String,val sourceApkSha256:String,val expectedBefore:Map<String,String>,val expectedAfter:Map<String,String>,val action:String,val ready:Boolean=false)
 
  fun hasUnresolvedRestore()=locked(mutation=false) { anyUnresolvedRestore() }
- fun testConnection()=connectionCheck(false)
- fun connect()=connectionCheck(true)
- private fun connectionCheck(create:Boolean)=locked {
-  if(simpleEnabled) {if(create && suppliedSimpleStore==null)simpleTransport.ensureSimpleNamespace();return@locked ConnectionStatus(true,CoreMessages.ANDROID_CONNECTION_VERIFIED.text(),simpleStore.latest()!=null)}
-  require(!create){CoreMessages.ANDROID_NAMESPACE_CREATION_REQUIRES_THE_WEBDAV_TRANSPORT.text()}
-  val graph=AppendRepository(state.resolve("connection-probe"),adapter,config.profile).discover(store).also {it.requireSettled()}
-  ConnectionStatus(true,CoreMessages.ANDROID_CONNECTION_VERIFIED.text(),graph.commits.isNotEmpty())
+ fun connect()=locked {
+  require(simpleEnabled){CoreMessages.ANDROID_NAMESPACE_CREATION_REQUIRES_THE_WEBDAV_TRANSPORT.text()}
+  if(suppliedSimpleStore==null)simpleTransport.ensureSimpleNamespace()
+  ConnectionStatus(true,CoreMessages.ANDROID_CONNECTION_VERIFIED.text())
  }
  /** Freeze only already-known identities before Android starts the selected game. */
  fun beginControlledSession():String=locked {

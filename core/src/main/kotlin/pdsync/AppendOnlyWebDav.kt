@@ -131,29 +131,46 @@ class AppendOnlyWebDav(
   * Existing append reads/writes never call this method or gain implicit creation side effects.
   */
  fun ensureNamespace(shouldContinue: () -> Boolean = { true }) {
-  when (inspectCollection(baseCollection, shouldContinue)) {
-   CollectionState.MISSING -> throw NamespaceProvisioningException(NamespaceFailureReason.ROOT_MISSING, 404)
-   CollectionState.NOT_COLLECTION -> throw NamespaceProvisioningException(NamespaceFailureReason.NOT_COLLECTION)
-   CollectionState.COLLECTION -> Unit
+  namespaceRole(DiagnosticDetails.NamespaceRole.ROOT) { evidence ->
+   when (inspectCollection(baseCollection, shouldContinue, evidence)) {
+    CollectionState.MISSING -> throw NamespaceProvisioningException(NamespaceFailureReason.ROOT_MISSING, 404)
+    CollectionState.NOT_COLLECTION -> throw NamespaceProvisioningException(NamespaceFailureReason.NOT_COLLECTION)
+    CollectionState.COLLECTION -> Unit
+   }
   }
   // These are the only writable paths, constructed from validated single path segments.
-  for (child in listOf(gameCollection, collection)) {
-   when (inspectCollection(child, shouldContinue)) {
-    CollectionState.COLLECTION -> continue
-    CollectionState.NOT_COLLECTION -> throw NamespaceProvisioningException(NamespaceFailureReason.NOT_COLLECTION)
-    CollectionState.MISSING -> Unit
+  for ((child, role) in listOf(gameCollection to DiagnosticDetails.NamespaceRole.GAME, collection to DiagnosticDetails.NamespaceRole.PROFILE)) {
+   namespaceRole(role) { evidence ->
+    when (inspectCollection(child, shouldContinue, evidence)) {
+     CollectionState.COLLECTION -> return@namespaceRole
+     CollectionState.NOT_COLLECTION -> throw NamespaceProvisioningException(NamespaceFailureReason.NOT_COLLECTION)
+     CollectionState.MISSING -> Unit
+    }
+    createAndVerifyCollection(child, shouldContinue, evidence)
    }
-   createAndVerifyCollection(child, shouldContinue)
   }
  }
 
  private enum class CollectionState { MISSING, COLLECTION, NOT_COLLECTION }
+ private class NamespaceEvidence(var rule: DiagnosticDetails.NamespaceRule = DiagnosticDetails.NamespaceRule.OTHER)
+
+ private inline fun namespaceRole(role: DiagnosticDetails.NamespaceRole, block: (NamespaceEvidence) -> Unit) {
+  val evidence = NamespaceEvidence()
+  try { block(evidence) } catch (error: NamespaceProvisioningException) {
+   val details = DiagnosticDetails.builder().networkTarget(DiagnosticDetails.NetworkTarget.DAV)
+    .namespaceRole(role).namespaceReason(error.reason)
+   if (error.reason == NamespaceFailureReason.UNSAFE_RESPONSE) details.namespaceRule(evidence.rule)
+   val result = if (error.reason == NamespaceFailureReason.CANCELLED) DiagnosticResult.CANCELED else DiagnosticResult.FAILED
+   DiagnosticLog.record(DiagnosticStage.NAMESPACE, result, DiagnosticLog.classify(error), details.build())
+   throw error
+  }
+ }
 
  private fun checkNamespaceActive(shouldContinue: () -> Boolean) {
   if (!shouldContinue()) throw NamespaceProvisioningException(NamespaceFailureReason.CANCELLED)
  }
 
- private fun inspectCollection(url: HttpUrl, shouldContinue: () -> Boolean): CollectionState = try {
+ private fun inspectCollection(url: HttpUrl, shouldContinue: () -> Boolean, evidence: NamespaceEvidence): CollectionState = try {
   checkNamespaceActive(shouldContinue)
   val check = request(url).header("Depth", "0")
    .method("PROPFIND", PROPFIND.toRequestBody("application/xml; charset=utf-8".toMediaType())).build()
@@ -162,8 +179,11 @@ class AppendOnlyWebDav(
     404 -> CollectionState.MISSING
     207 -> {
      // A Depth:0 proof must be exactly one complete response for this exact collection.
+     evidence.rule = DiagnosticDetails.NamespaceRule.PARTIAL_HEADERS
      require(response.header("Content-Range") == null && response.headers.values("Link").isEmpty()) { CoreValidationMessages.PARTIAL_NAMESPACE_VERIFICATION.text() }
-     parseCollection(readBounded(response, MAX_LISTING_BYTES), url)
+     evidence.rule = DiagnosticDetails.NamespaceRule.BODY_LIMIT
+     val bytes = readBounded(response, MAX_LISTING_BYTES)
+     parseCollection(bytes, url, evidence)
     }
     else -> throw namespaceHttpError(response.code)
    }
@@ -173,7 +193,7 @@ class AppendOnlyWebDav(
  catch (e: io.github.xyz1001.pdsync.android.OfficialSyncAccess.AccessException) { throw e }
  catch (e: IOException) { throw NamespaceProvisioningException(NamespaceFailureReason.NETWORK, diagnosticFailure=DiagnosticLog.classify(e)) }
 
- private fun createAndVerifyCollection(url: HttpUrl, shouldContinue: () -> Boolean) {
+ private fun createAndVerifyCollection(url: HttpUrl, shouldContinue: () -> Boolean, evidence: NamespaceEvidence) {
   // A connection loss may follow an accepted write. Never retry MKCOL blindly; read once.
   // 405 is also only a hint that another client might have created this collection.
   try {
@@ -184,7 +204,7 @@ class AppendOnlyWebDav(
   } catch (e: NamespaceProvisioningException) { throw e }
   catch (e: io.github.xyz1001.pdsync.android.OfficialSyncAccess.AccessException) { throw e }
   catch (_: IOException) { /* Resolve an uncertain accepted write with the same bounded readback. */ }
-  when (inspectCollection(url, shouldContinue)) {
+  when (inspectCollection(url, shouldContinue, evidence)) {
    CollectionState.COLLECTION -> Unit
    CollectionState.NOT_COLLECTION -> throw NamespaceProvisioningException(NamespaceFailureReason.NOT_COLLECTION)
    CollectionState.MISSING -> throw NamespaceProvisioningException(NamespaceFailureReason.VERIFICATION_FAILED, 404)
@@ -198,20 +218,27 @@ class AppendOnlyWebDav(
   else -> NamespaceFailureReason.HTTP_ERROR
  }, code)
 
- private fun parseCollection(bytes: ByteArray, expected: HttpUrl): CollectionState {
+ private fun parseCollection(bytes: ByteArray, expected: HttpUrl, evidence: NamespaceEvidence): CollectionState {
+  evidence.rule = DiagnosticDetails.NamespaceRule.XML_MULTISTATUS
   val root = parseXml(bytes).documentElement
   validateMultistatusRoot(root)
   val entries = root.elements()
+  evidence.rule = DiagnosticDetails.NamespaceRule.RESPONSE_COUNT
   require(entries.all { it.isDav("response") || it.isDav("responsedescription") } &&
    entries.count { it.isDav("response") } == 1 && entries.count { it.isDav("responsedescription") } <= 1) { CoreValidationMessages.AMBIGUOUS_NAMESPACE_RESPONSE.text() }
   val children = entries.single { it.isDav("response") }.elements()
+  evidence.rule = DiagnosticDetails.NamespaceRule.RESPONSE_SHAPE
   require(children.all { it.namespaceURI == DAV && it.localName in setOf("href", "status", "propstat", "responsedescription") }) { CoreValidationMessages.UNSUPPORTED_NAMESPACE_RESPONSE.text() }
+  evidence.rule = DiagnosticDetails.NamespaceRule.HREF_SHAPE
   val href = children.singleOrNull { it.isDav("href") } ?: throw IllegalArgumentException(CoreValidationMessages.MISSING_OR_AMBIGUOUS_NAMESPACE_HREF.text())
   require(href.elements().isEmpty()) { CoreValidationMessages.MALFORMED_NAMESPACE_HREF.text() }
+  evidence.rule = DiagnosticDetails.NamespaceRule.HREF_UNSAFE
   val actual = checkedUrl(href.textContent.trim(), false, expected)
+  evidence.rule = DiagnosticDetails.NamespaceRule.HREF_MISMATCH
   require(actual.encodedPath == expected.encodedPath || actual.encodedPath == expected.encodedPath.removeSuffix("/")) { CoreValidationMessages.UNEXPECTED_NAMESPACE_HREF.text() }
   val status = children.filter { it.isDav("status") }
   val properties = children.filter { it.isDav("propstat") }
+  evidence.rule = DiagnosticDetails.NamespaceRule.STATUS_SHAPE
   require(status.size <= 1) { CoreValidationMessages.AMBIGUOUS_NAMESPACE_STATUS.text() }
   if (status.isNotEmpty()) {
    val code = parseStatus(status.single())
@@ -219,19 +246,22 @@ class AppendOnlyWebDav(
    if (code == 404 && properties.isEmpty()) return CollectionState.MISSING
    if (code !in 200..299) throw namespaceHttpError(code)
   }
+  evidence.rule = DiagnosticDetails.NamespaceRule.PROPERTY_SHAPE
   require(properties.isNotEmpty()) { CoreValidationMessages.MISSING_NAMESPACE_RESOURCE_TYPE.text() }
   val resourceTypes = mutableListOf<Element>()
   for (propstat in properties) {
    val fields = propstat.elements()
    require(fields.all { it.namespaceURI == DAV && it.localName in setOf("prop", "status", "responsedescription") }) { CoreValidationMessages.UNSUPPORTED_NAMESPACE_PROPERTIES.text() }
    val propStatus = fields.singleOrNull { it.isDav("status") } ?: throw IllegalArgumentException(CoreValidationMessages.MISSING_NAMESPACE_PROPERTY_STATUS.text())
+   evidence.rule = DiagnosticDetails.NamespaceRule.STATUS_SHAPE
    val code = parseStatus(propStatus)
    if (code !in 200..299) throw namespaceHttpError(code)
+   evidence.rule = DiagnosticDetails.NamespaceRule.PROPERTY_SHAPE
    val prop = fields.singleOrNull { it.isDav("prop") } ?: throw IllegalArgumentException(CoreValidationMessages.MISSING_NAMESPACE_PROPERTIES.text())
-   // Do not infer a collection from a nested or unrelated DAV:collection element.
-   require(prop.elements().all { it.isDav("resourcetype") }) { CoreValidationMessages.UNEXPECTED_NAMESPACE_PROPERTY.text() }
-   resourceTypes += prop.elements()
+   // Ignore unrequested properties; only a direct DAV:resourcetype can prove the type.
+   resourceTypes += prop.elements().filter { it.isDav("resourcetype") }
   }
+  evidence.rule = DiagnosticDetails.NamespaceRule.RESOURCE_TYPE_SHAPE
   require(resourceTypes.size == 1) { CoreValidationMessages.MISSING_OR_AMBIGUOUS_NAMESPACE_RESOURCE_TYPE.text() }
   val types = resourceTypes.single().elements()
   require(types.size <= 1 && types.all { it.isDav("collection") && it.elements().isEmpty() }) { CoreValidationMessages.UNSUPPORTED_NAMESPACE_RESOURCE_TYPE.text() }
@@ -243,10 +273,12 @@ class AppendOnlyWebDav(
  fun ensureSimpleNamespace() {
   ensureNamespace()
   val saves=collection.newBuilder().addPathSegment("saves").addPathSegment("").build()
-  when(inspectCollection(saves){true}) {
-   CollectionState.COLLECTION -> Unit
-   CollectionState.MISSING -> createAndVerifyCollection(saves){true}
-   CollectionState.NOT_COLLECTION -> throw NamespaceProvisioningException(NamespaceFailureReason.NOT_COLLECTION)
+  namespaceRole(DiagnosticDetails.NamespaceRole.SAVES) { evidence ->
+   when(inspectCollection(saves,{true},evidence)) {
+    CollectionState.COLLECTION -> Unit
+    CollectionState.MISSING -> createAndVerifyCollection(saves,{true},evidence)
+    CollectionState.NOT_COLLECTION -> throw NamespaceProvisioningException(NamespaceFailureReason.NOT_COLLECTION)
+   }
   }
  }
  fun simpleStore():SimpleSaveStore = object:SimpleSaveStore {

@@ -51,6 +51,25 @@ class NamespaceCreationTest {
   assertRequests(server, "PROPFIND" to root, "PROPFIND" to game, "PROPFIND" to profile)
  }
 
+ @Test fun unrequestedPropertiesAlongsideProfileResourceTypeAreIgnored() = MockWebServer().use { server ->
+  val extra = """<d:displayname>hero</d:displayname><x:metadata xmlns:x="urn:example"><d:collection/></x:metadata>"""
+  val padded = entry(profile).replace("</d:prop>", "$extra</d:prop>")
+  server.enqueue(collection(root)); server.enqueue(collection(game)); server.enqueue(body(xml(padded))); server.start()
+  store(server).ensureNamespace()
+  assertRequests(server, "PROPFIND" to root, "PROPFIND" to game, "PROPFIND" to profile)
+ }
+
+ @Test fun unrelatedPropertiesCannotSubstituteOrHideDuplicateResourceType() {
+  val unrelated = """<x:resourcetype xmlns:x="urn:example"><d:collection/></x:resourcetype><d:displayname><d:resourcetype><d:collection/></d:resourcetype></d:displayname>"""
+  val requested = "<d:resourcetype><d:collection/></d:resourcetype>"
+  for (replacement in listOf(unrelated, "$requested$unrelated$requested")) MockWebServer().use { server ->
+   val invalid = entry(profile).replace(requested, replacement)
+   server.enqueue(collection(root)); server.enqueue(collection(game)); server.enqueue(body(xml(invalid))); server.start()
+   failure(NamespaceFailureReason.UNSAFE_RESPONSE) { store(server).ensureNamespace() }
+   assertRequests(server, "PROPFIND" to root, "PROPFIND" to game, "PROPFIND" to profile)
+  }
+ }
+
  @Test fun missingConfiguredRootIsNeverCreatedAndNoParentsAreVisited() = MockWebServer().use { server ->
   server.enqueue(status(404)); server.start()
   failure(NamespaceFailureReason.ROOT_MISSING, 404) { store(server).ensureNamespace() }

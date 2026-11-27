@@ -13,6 +13,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import kotlinx.serialization.json.Json
 
 class WebDavPersistentDiagnosticsTest {
  @TempDir lateinit var temp: Path
@@ -28,6 +29,56 @@ class WebDavPersistentDiagnosticsTest {
   for (value in listOf(username,password,"private_game","private_profile",id,
     Base64.getEncoder().encodeToString("$username:$password".encodeToByteArray())) + extra)
    assertFalse(value in text,"Diagnostic export leaked a private marker")
+ }
+
+ private fun collectionResponse(href:String, type:String = "<d:collection/>", status:String = "HTTP/1.1 200 OK") =
+  """<d:multistatus xmlns:d="DAV:"><d:response><d:href>$href</d:href><d:propstat><d:prop><d:resourcetype>$type</d:resourcetype></d:prop><d:status>$status</d:status></d:propstat></d:response></d:multistatus>"""
+
+ @Test fun namespaceFailureEvidenceIsCorrelatedClosedAndDoesNotMutate() {
+  val cases = listOf(
+   Triple(collectionResponse("/private-base/private_game/private_profile/", status="private-secret-status"), "STATUS_SHAPE", NamespaceFailureReason.UNSAFE_RESPONSE),
+   Triple(collectionResponse("https://private-secret.invalid/"), "HREF_UNSAFE", NamespaceFailureReason.UNSAFE_RESPONSE),
+   Triple(collectionResponse("/private-secret-other/"), "HREF_MISMATCH", NamespaceFailureReason.UNSAFE_RESPONSE),
+   Triple("<private-secret-invalid/>", "XML_MULTISTATUS", NamespaceFailureReason.UNSAFE_RESPONSE),
+   Triple("""<d:multistatus xmlns:d="DAV:"><d:response/><d:response/></d:multistatus>""", "RESPONSE_COUNT", NamespaceFailureReason.UNSAFE_RESPONSE),
+   Triple(collectionResponse("/private-base/private_game/private_profile/", type="<d:collection/><d:collection/>"), "RESOURCE_TYPE_SHAPE", NamespaceFailureReason.UNSAFE_RESPONSE),
+   Triple(collectionResponse("/private-base/private_game/private_profile/", type=""), null, NamespaceFailureReason.NOT_COLLECTION)
+  )
+  cases.forEachIndexed { index, (body, rule, reason) -> MockWebServer().use { server ->
+   DiagnosticLog.configure(temp.resolve("case$index"),"9.8.7-test","linux")
+   server.enqueue(MockResponse().setResponseCode(207).setBody(collectionResponse("/private-base/")))
+   server.enqueue(MockResponse().setResponseCode(207).setBody(collectionResponse("/private-base/private_game/")))
+   server.enqueue(MockResponse().setResponseCode(207).setBody(body))
+   server.start()
+   val trace=DiagnosticLog.begin(DiagnosticAction.CONNECT,false)
+   DiagnosticLog.bind(trace).use {
+    val error=assertFailsWith<NamespaceProvisioningException> { dav(server.url("/private-base/").toString()).ensureSimpleNamespace() }
+    assertEquals(reason,error.reason)
+    assertNull(error.statusCode)
+   }
+   val text=exported()
+   val namespaceLine=text.lines().single { it.contains("\"stage\":\"NAMESPACE\"") }
+   assertContains(namespaceLine,"\"operationId\":\"${trace.id}\"")
+   assertContains(namespaceLine,"\"result\":\"FAILED\"")
+   assertContains(namespaceLine,"\"failure\":\"VALIDATION\"")
+   val httpLines=text.lines().filter { it.contains("\"stage\":\"HTTP\"") && it.contains("\"httpStatus\":207") }
+   assertEquals(3,httpLines.size)
+   httpLines.forEach { assertContains(it,"\"operationId\":\"${trace.id}\"") }
+   assertContains(namespaceLine,"\"networkTarget\":\"DAV\"")
+   assertContains(namespaceLine,"\"namespaceRole\":\"PROFILE\"")
+   assertContains(namespaceLine,"\"namespaceReason\":\"$reason\"")
+   if (rule == null) assertFalse("namespaceRule" in namespaceLine)
+   else assertContains(namespaceLine,"\"namespaceRule\":\"$rule\"")
+   assertEquals(3,server.requestCount)
+   repeat(3) { assertEquals("PROPFIND",server.takeRequest().method) }
+   assertPrivate(text,"private-base","private-secret",server.url("/").toString())
+  } }
+ }
+
+ @Test fun namespaceDiagnosticSchemaRejectsInvalidTokens() {
+  for (field in listOf("namespaceRole","namespaceReason","namespaceRule")) {
+   assertFails { Json.decodeFromString(DiagnosticDetails.Serializer, """{"$field":"private-secret"}""") }
+  }
  }
 
  @Test fun actualHttpStatusesShareOperationAndNeverRecordRequestOrSaveBytes() = MockWebServer().use { server ->
