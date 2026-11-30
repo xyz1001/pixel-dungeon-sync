@@ -17,8 +17,10 @@ object SimpleSaveProtocol {
   return result
  }
 
- fun kind(files:Map<String,String>,baseline:String?,latest:String?):String {
-  val id=files.takeIf {it.isNotEmpty()}?.let(::contentSha256)
+ fun kind(files:Map<String,String>,baseline:String?,latest:String?,fullTree:Boolean=false):String {
+   val id=if(fullTree) {
+    WholeSaveTree.contentId(files).takeIf { files.isNotEmpty() || it==latest || it==baseline }
+   } else files.takeIf {it.isNotEmpty()}?.let(::contentSha256)
   return when {id==null && latest==null->"BOTH_EMPTY";id==null->"REMOTE_ONLY";latest==null->"LOCAL_ONLY";id==latest->"IDENTICAL";baseline==latest->"DIFFERENT";else->"BRANCHED"}
  }
 

@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 
-/** The complete wire metadata. Content identity uses the existing PDSYNC-CONTENT-V1 algorithm. */
-@Serializable data class SaveNode(val hashId:String,val parentId:String?,val name:String,val operation:CommitOperationMetadata?=null)
+/** Full-tree nodes use a distinct digest domain; an absent flag identifies a legacy archive. */
+@Serializable data class SaveNode(val hashId:String,val parentId:String?,val name:String,val operation:CommitOperationMetadata?=null,val fullTree:Boolean=false)
 
 /** Retain only the published node and its already-known, acyclic ancestors. */
 internal fun knownAncestorChain(published:SaveNode,knownNodes:List<SaveNode>):List<SaveNode> {
@@ -32,7 +32,7 @@ interface SimpleSaveStore {
  fun rename(node:SaveNode) {error("Rename is unsupported")}
 }
 
-data class SaveUpload(val files:Map<String,String>,val zip:ByteArray,val name:String)
+data class SaveUpload(val files:Map<String,String>,val zip:ByteArray,val name:String,val fullTree:Boolean=false)
 sealed interface SaveUploadResult {
  data class Complete(val node:SaveNode,val uploaded:Boolean):SaveUploadResult
  data class Conflict(val localHash:String,val latest:String):SaveUploadResult
@@ -48,24 +48,25 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
             checkCanceled:()->Unit={}):SaveUploadResult {
   checkAccess();checkCanceled()
   val snapshot=capture()
-  val id=contentSha256(snapshot.files)
+   val id=if(snapshot.fullTree) WholeSaveTree.contentId(snapshot.files) else contentSha256(snapshot.files)
   val parent=baseline()
   val latest=store.latest()?.also {require(validContentHashId(it))}
   if(id==latest) {
-   val node=requireNotNull(store.node(id)) {"Current save metadata is missing"}
+    val node=requireNotNull(store.node(id)) {"Current save metadata is missing"}
+    require(node.hashId==id && node.fullTree==snapshot.fullTree)
    saveBaseline(id)
    return SaveUploadResult.Complete(node,false)
   }
   if(parent!=latest && latest!=null && confirmedLatest!=latest)
    return SaveUploadResult.Conflict(id,latest)
   checkCanceled()
-  val proposed=SaveNode(id,parent,snapshot.name,operation()?.validated())
+   val proposed=SaveNode(id,if(snapshot.fullTree && parent==null && confirmedLatest==latest) latest else parent,snapshot.name,operation()?.validated(),snapshot.fullTree)
   store.createObject(id,snapshot.zip)
   checkCanceled()
   val node=if(store.createNode(proposed))proposed else
    requireNotNull(store.node(id)) {"Existing save metadata is missing"}
   // Reusing an older content node preserves its original parent, preventing a cycle.
-  require(node.hashId==id)
+   require(node.hashId==id && node.fullTree==snapshot.fullTree)
   checkCanceled();store.setLatest(id)
   saveBaseline(id)
   return SaveUploadResult.Complete(node,true)
