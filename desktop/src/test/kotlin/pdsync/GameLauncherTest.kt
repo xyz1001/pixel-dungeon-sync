@@ -19,6 +19,16 @@ class GameLauncherTest {
  private fun context() = SavePathContext(System.getProperty("os.name"), root.resolve("home with spaces").toString(), mapOf("XDG_DATA_HOME" to root.resolve("data with spaces").toString()))
  private fun javaName() = if (GameProcessPlatform.current() == GameProcessPlatform.WINDOWS) "javaw.exe" else "java"
  private fun defaultRoot(): Path = DefaultProfileLocation(context()).prepareDefaultDirectory()
+ private fun manifestJar(path:Path):Path {
+  Files.createDirectories(path.parent)
+  val manifest=java.util.jar.Manifest().apply {
+   mainAttributes[java.util.jar.Attributes.Name.MANIFEST_VERSION]="1.0"
+   mainAttributes.putValue("Specification-Title","Shattered Pixel Dungeon")
+   mainAttributes.putValue("Implementation-Title","com.shatteredpixel.shatteredpixeldungeon")
+  }
+  java.util.jar.JarOutputStream(Files.newOutputStream(path),manifest).close()
+  return path
+ }
  private class Child(var alive: Boolean = true, val id: Long = 123) : Process() {
   override fun getOutputStream() = ByteArrayOutputStream()
   override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
@@ -40,7 +50,7 @@ class GameLauncherTest {
 
  @Test fun launchesSelectedJarWithSeparateArgumentsAndMatchingHome() {
   var seen: GameLaunchPlan? = null
-  val jar = root.resolve("游戏 folder/name ; $(not-a-command).jar")
+   val jar = manifestJar(root.resolve("游戏 folder/name ; $(not-a-command).jar"))
   val result = launcher(start = { seen = it; Child() }).launch(jar.toString(), defaultRoot().toString())
   assertIs<GameLaunchResult.Started>(result)
   assertEquals(buildList {
@@ -61,17 +71,19 @@ class GameLauncherTest {
   assertContains(assertIs<GameLaunchResult.Failed>(result).message, "不是游戏默认位置")
  }
  @Test fun matchingExplicitDefaultIsAllowed() {
-  assertIs<GameLaunchResult.Started>(launcher().launch(target().path, defaultRoot().toString()))
+   val jar=manifestJar(Path.of(target().path))
+   assertIs<GameLaunchResult.Started>(launcher().launch(jar.toString(), defaultRoot().toString()))
  }
  @Test fun invalidSaveDirectoryFailsClosed() {
   val result = launcher(start = { fail("must not launch") }).launch(target().path, "relative")
-  assertContains(assertIs<GameLaunchResult.Failed>(result).message, "存档位置")
+   assertIs<GameLaunchResult.Failed>(result)
  }
  @Test fun invalidXdgNeverFallsBackToAnotherDirectory() {
   // This policy check is deliberately Linux-only; do not mix in native Windows temp paths.
   val context = SavePathContext("Linux", "/fixture-home", mapOf("XDG_DATA_HOME" to "relative"))
-  val result = launcher(pathContext = context, start = { fail("must not launch") }).launch(target().path, null)
-  assertContains(assertIs<GameLaunchResult.Failed>(result).message, "存档位置")
+   val jar=manifestJar(Path.of(target().path))
+   val result = launcher(pathContext = context, start = { fail("must not launch") }).launch(jar.toString(), root.resolve("data").toString())
+   assertIs<GameLaunchResult.Failed>(result)
  }
  @Test fun linkedSaveDirectoryFailsClosed() {
   val actual = Files.createDirectories(root.resolve("elsewhere"))

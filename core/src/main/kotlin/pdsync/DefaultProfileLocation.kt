@@ -35,7 +35,17 @@ class DefaultProfileLocation(
   require(raw.none { it.toString() == "." || it.toString() == ".." }) { CoreMessages.THE_DEFAULT_SAVE_PATH_CONTAINS_OR_SEGMENTS_USE_A_SYSTEM_PATH_WITHOUT_THESE_SEGMENTS_T.text() }
   return raw.toAbsolutePath()
  }
+ private fun rejectSpecialAncestors(path:Path) {
+  var cursor:Path?=path.toAbsolutePath().normalize()
+  while(cursor!=null) {
+   val attrs=try { Files.readAttributes(cursor,BasicFileAttributes::class.java,LinkOption.NOFOLLOW_LINKS) }
+    catch (_:NoSuchFileException) { cursor=cursor.parent;continue }
+   require(!attrs.isSymbolicLink && !attrs.isOther && attrs.isDirectory) { "Save path contains an unsafe directory" }
+   cursor=cursor.parent
+  }
+ }
  fun requireDirectory(): Path {
+  rejectSpecialAncestors(resolve())
   val root = SafePaths.checked(resolve())
   require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
    CoreMessages.DEFAULT_SAVE_DIRECTORY_NOT_FOUND_1_S_START_SHATTERED_PIXEL_DUNGEON_WITH_THE_CURRENT_S.text(root)
@@ -44,6 +54,7 @@ class DefaultProfileLocation(
  }
  /** Called only after the discovery page explicitly says Continue prepares this empty default target. */
  fun prepareDefaultDirectory(): Path {
+  rejectSpecialAncestors(resolve())
   val root = SafePaths.checked(resolve())
   require(root.parent != null && root != Paths.get(context.userHome ?: "").toAbsolutePath().normalize()) { CoreMessages.INVALID_DEFAULT_DIRECTORY.text() }
   if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return requireDirectory()

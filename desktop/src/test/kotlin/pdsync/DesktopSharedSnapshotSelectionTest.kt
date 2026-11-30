@@ -37,7 +37,7 @@ class DesktopSharedSnapshotSelectionTest {
   val source = Files.readString(Path.of("src/main/kotlin/pdsync/Main.kt"))
   assertContains(source, "branches = value.branches.sortedBy { it.commit.id }.distinctBy { it.snapshot.manifest.id }.map")
   assertContains(source, "remoteTips = setOfNotNull(loadedGraph.simple?.latest)")
-  assertContains(source, "DesktopSimpleSession(value.copy(saveRoot=location.selected(value).toString())")
+   assertContains(source, "DesktopSimpleSession(value.copy(saveRoot=profileLocation.requireDirectory().toString())")
   assertContains(source.substringAfter("fun openRestore()").substringBefore("fun setAutomaticPaused("),
    "if (hasRemoteBranches() &&")
   assertContains(source, "retryable, conflict != null || hasRemoteBranches(), busy")

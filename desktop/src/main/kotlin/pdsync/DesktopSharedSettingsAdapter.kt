@@ -48,7 +48,7 @@ internal object DesktopSharedSettingsAdapter {
    add(SharedSettingsRow(SharedSettingsKey.GAME, DesktopMessages.GAME.text(), current.game?.summary ?: DesktopMessages.NO_GAME_SELECTED.text(),
     DesktopMessages.CHANGE.text(), config != null))
    add(SharedSettingsRow(SharedSettingsKey.SAVE_PATH, DesktopMessages.SAVE_LOCATION.text(), current.savePath.ifBlank { DesktopMessages.NOT_SELECTED.text() },
-    DesktopMessages.EDIT.text(), true))
+     "", false))
    add(SharedSettingsRow(SharedSettingsKey.CLOUD_CONNECTION, DesktopMessages.CLOUD_CONNECTION.text(), if (config == null) DesktopMessages.NOT_CONFIGURED.text() else
     listOf(if (config.connectionProvider == "official") DesktopMessages.BUILT_IN_SERVICE.text() else DesktopMessages.CUSTOM_SERVICE.text(),
      config.username, if (current.connected) DesktopMessages.CONNECTED.text() else DesktopMessages.DISCONNECTED.text()).filter(String::isNotBlank).joinToString(" · "),

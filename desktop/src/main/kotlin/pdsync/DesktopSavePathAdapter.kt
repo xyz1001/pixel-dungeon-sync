@@ -19,9 +19,9 @@ internal class DesktopSavePathAdapter(
  private val location: DefaultProfileLocation
 ) {
  var state by mutableStateOf(SharedSavePathState(
-  path = initialPath, editable = true, summary = null,
-  canRequestRead = initialPath.isNotBlank(), canChooseDirectory = true,
-  canUseDefault = defaultPath != null, canRetry = true
+  path = defaultPath.orEmpty(), editable = false, summary = null,
+  canRequestRead = !defaultPath.isNullOrBlank(), canChooseDirectory = false,
+  canUseDefault = false, canRetry = true
  ))
   private set
  var revision by mutableStateOf(0L)
@@ -37,8 +37,8 @@ internal class DesktopSavePathAdapter(
   invalidate()
  }
 
- fun editPath(path: String) = invalidate(path)
- fun chooseDirectory(selection: String?) { selection?.let(::editPath) }
+ fun editPath(path: String) = Unit
+ fun chooseDirectory(selection: String?) = Unit
  fun useDefault() { defaultPath?.let(::editPath) }
  fun retry() = invalidate()
 
@@ -98,7 +98,7 @@ internal class DesktopSavePathAdapter(
  }
 
  /** Never creates directories or changes game files. Missing is typed separately from unsafe. */
- fun inspect(preview: Preview): SaveSummary = inspectSelectedSaveDirectory(location.requireSelected(preview.path, false))
+ fun inspect(preview: Preview): SaveSummary = inspectSelectedSaveDirectory(location.requireSelected(location.resolve().toString(), false))
 
  /** Consume a queued continuation once, and only for the current page/path/revision/read. */
  fun completePreview(preview: Preview, result: Result<SaveSummary>): Boolean {
@@ -134,11 +134,8 @@ internal class DesktopSavePathAdapter(
 
 /** The same read-only content check is used by preview and the explicit final validation. */
 internal fun inspectSelectedSaveDirectory(root: Path): SaveSummary {
-  val summary = SaveSummary.read(root, allowUnknownVersion = true)
- require(summary.files > 0 || Files.list(root).use { children ->
-  children.allMatch { isDirectoryMetadata(it.fileName.toString()) }
- }) { DesktopMessages.NO_RECOGNIZED_SAVES_IN_THIS_FOLDER_SELECT_THE_PROFILE_ROOT_OR_AN_EMPTY_FOLD.text() }
- return summary
+  val entries=WholeSaveTree.read(root)
+  return SaveSummary(emptyMap(),null,entries.keys.count { !it.endsWith('/') })
 }
 
 /** The actual shared-screen callbacks; retained callbacks are checked against the live host. */

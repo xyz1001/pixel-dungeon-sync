@@ -28,7 +28,8 @@ class DesktopSharedSavePathFlowTest {
   return root
  }
  private fun adapter(root: Path, default: Path? = null) =
-  DesktopSavePathAdapter(root.toString(), default?.toString(), location).apply { pageChanged(true) }
+  DesktopSavePathAdapter(root.toString(), (default ?: root).toString(),
+   DefaultProfileLocation(SavePathContext("Linux",temp.toString()),GameSavePaths { (default ?: root).toString() })).apply { pageChanged(true) }
  private fun inspect(adapter: DesktopSavePathAdapter): Boolean {
   val request = assertNotNull(adapter.beginPreview())
   return adapter.completePreview(request, runCatching { adapter.inspect(request) })
@@ -48,15 +49,14 @@ class DesktopSharedSavePathFlowTest {
   val adapter = adapter(root)
   assertFalse(inspect(adapter))
   val summary = assertNotNull(adapter.state.summary)
-  assertEquals(setOf("game1"), summary.slots.keys)
-  assertNotNull(summary.slots["game1"])
-  assertEquals(23, summary.plays)
-  assertEquals("已进行23场游戏 · 存档 1 个", assertNotNull(savePathSummary(summary)).headline)
+   assertTrue(summary.slots.isEmpty())
+   assertNull(summary.plays)
+   assertEquals(2,summary.files)
   assertEquals(before, files(root))
   assertEquals(SharedSavePathReadStatus.READY, adapter.state.readStatus)
   assertTrue(adapter.state.canContinue)
-  assertTrue(adapter.state.editable)
-  assertTrue(adapter.state.canChooseDirectory)
+   assertFalse(adapter.state.editable)
+   assertFalse(adapter.state.canChooseDirectory)
   assertFalse(adapter.state.canInitializeGame)
   assertNull(adapter.beginPreview(), "successful inspection must not automatically repeat")
  }
@@ -66,7 +66,7 @@ class DesktopSharedSavePathFlowTest {
   val adapter = adapter(root)
   inspect(adapter)
   assertNull(assertNotNull(adapter.state.summary).plays)
-  assertEquals("已进行0场游戏 · 存档 1 个", assertNotNull(savePathSummary(adapter.state.summary)).headline)
+   assertEquals(1,adapter.state.summary!!.files)
   assertFalse(root.resolve("rankings.dat").exists())
  }
 
@@ -82,7 +82,7 @@ class DesktopSharedSavePathFlowTest {
   root.resolve("game1/depth1.dat").writeText("incomplete")
   val incomplete = adapter(root)
   inspect(incomplete)
-  assertFalse(incomplete.state.canContinue)
+   assertTrue(incomplete.state.canContinue)
  }
 
  @Test fun nextJoinsPendingReadWithoutRevisionChangeAndCompletionPersistsOnlyOnce() {
@@ -133,11 +133,11 @@ class DesktopSharedSavePathFlowTest {
   val oldResult = Result.success(adapter.inspect(old))
   val actions = interactions(adapter, back = { adapter.pageChanged(false) })
   actions.perform(SharedSavePathControl.NEXT)
-  actions.editPath(second.toString())
-  assertFalse(adapter.state.continueAfterRead)
-  assertNull(adapter.state.summary)
-  assertFalse(adapter.completePreview(old, oldResult))
-  assertFalse(adapter.completePreview(old, Result.failure(IllegalStateException("stale"))))
+   actions.editPath(second.toString())
+   assertEquals(first.toString(),adapter.state.path)
+   assertTrue(adapter.completePreview(old, oldResult))
+   assertFalse(adapter.completePreview(old, Result.failure(IllegalStateException("stale"))))
+   adapter.retry()
   val current = assertNotNull(adapter.beginPreview())
   actions.perform(SharedSavePathControl.NEXT)
   actions.perform(SharedSavePathControl.BACK)
@@ -150,7 +150,7 @@ class DesktopSharedSavePathFlowTest {
   val currentState = adapter.state
   assertFalse(adapter.completePreview(current, Result.failure(IllegalStateException("old page"))))
   assertEquals(currentState, adapter.state)
-  assertEquals(27, adapter.state.summary!!.plays)
+   assertNull(adapter.state.summary!!.plays)
  }
 
  @Test fun queuedFailureStopsAndFooterRetryStartsOneFreshQueuedRead() {
@@ -207,7 +207,7 @@ class DesktopSharedSavePathFlowTest {
   assertFalse(adapter.state.busy)
   assertFalse(adapter.completePreview(pending, Result.success(adapter.inspect(pending))))
   interactions(adapter, choose = { chooserCalls++ }).perform(SharedSavePathControl.CHOOSE_DIRECTORY)
-  assertEquals(1, chooserCalls)
+   assertEquals(0, chooserCalls)
  }
 
  @Test fun selectionInvalidatesOnlyAfterPickerReleasesBusyAndDefaultClearsQueuedRead() = runBlocking {
@@ -220,17 +220,9 @@ class DesktopSharedSavePathFlowTest {
   val transitions = mutableListOf<Pair<Boolean, Long>>()
   adapter.chooseDirectoryUsing({ second.toString() }, { true }, { transitions += it to adapter.revision })
   assertEquals(listOf(true to before, false to before), transitions)
-  assertTrue(adapter.revision > before)
-  assertEquals(second.toString(), adapter.state.path)
-  assertNull(adapter.state.summary)
-  val selected = assertNotNull(adapter.beginPreview())
-  interactions(adapter).perform(SharedSavePathControl.NEXT)
-  interactions(adapter).perform(SharedSavePathControl.USE_DEFAULT)
-  assertEquals(default.toString(), adapter.state.path)
-  assertFalse(adapter.state.continueAfterRead)
-  assertFalse(adapter.completePreview(selected, Result.success(adapter.inspect(selected))))
-  inspect(adapter)
-  assertEquals(3, adapter.state.summary!!.plays)
+   assertEquals(before,adapter.revision)
+   assertEquals(default.toString(), adapter.state.path)
+   assertNotNull(adapter.state.summary)
  }
 
  @Test fun chooserCannotPublishAcrossPageLifetimes() = runBlocking {
@@ -332,9 +324,9 @@ class DesktopSharedSavePathFlowTest {
   val before=files(root)
   val adapter=adapter(root)
   assertFalse(inspect(adapter))
-  assertEquals(SharedSavePathReadStatus.FAILED,adapter.state.readStatus)
-  assertNull(adapter.state.summary)
-  assertFalse(adapter.state.canContinue)
+   assertEquals(SharedSavePathReadStatus.READY,adapter.state.readStatus)
+   assertEquals(1,adapter.state.summary!!.files)
+   assertTrue(adapter.state.canContinue)
   assertEquals(before,files(root))
  }
 

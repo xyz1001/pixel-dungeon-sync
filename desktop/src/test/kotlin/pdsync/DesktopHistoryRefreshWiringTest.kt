@@ -67,8 +67,8 @@ class DesktopHistoryRefreshWiringTest {
   remoteRoot.resolve("game1").createDirectory()
   remoteRoot.resolve("game1/game.dat").writeText("""{"version":896,"init_ver":896,"turn":1}""")
   val store=ReadCheckedStore()
-  val snapshot=Snapshots.capture(remoteRoot,Shattered,"demo","896",null)
-  SimpleSaveSync(store,temp.resolve("remote-baseline")).upload({}, {SaveUpload(snapshot.manifest.files,snapshot.zip,"cloud")})
+   val entries=WholeSaveTree.read(remoteRoot)
+   SimpleSaveSync(store,temp.resolve("remote-baseline")).upload({}, {SaveUpload(WholeSaveTree.hashes(entries),WholeSaveTree.encode(entries),"cloud",fullTree=true)})
   val cloudBefore=store.nodes.toMap() to store.objects.mapValues {it.value.toList()}
   store.writes=0
   // Inject only the transport: exercise the production desktop current-layout adapter.
@@ -83,7 +83,8 @@ class DesktopHistoryRefreshWiringTest {
    val before=bytes(root)
    repeat(2) {
     assertEquals(root,DefaultProfileLocation().selected(owner))
-    val manager=DesktopSimpleSession(owner,temp.resolve("local-state-$populated"),versions=versions,suppliedStore=store)
+     val fixed=DefaultProfileLocation(SavePathContext("Linux",temp.toString()),GameSavePaths { root.toString() })
+     val manager=DesktopSimpleSession(owner,temp.resolve("local-state-$populated"),versions=versions,suppliedStore=store,location=fixed)
     manager.currentVersions();assertNull(manager.syncHistory().baseline)
     val preview=manager.readHomeHistory(unusedTransport,fullHistory=true)
     assertEquals(1,preview.simple!!.nodes.size)

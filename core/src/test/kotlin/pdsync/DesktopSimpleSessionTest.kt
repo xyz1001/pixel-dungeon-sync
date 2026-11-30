@@ -26,10 +26,11 @@ class DesktopSimpleSessionTest {
   override fun target(path:String):TargetGame?=null
   override fun checkRestore(snapshot:Snapshot,targetPath:String)=Unit
  }
+ private fun location(root:Path)=DefaultProfileLocation(SavePathContext("Linux",temp.toString()),GameSavePaths { root.toString() })
  private fun session(store:Memory):DesktopSimpleSession {
   val root=Files.createDirectory(temp.resolve("game"));Files.createDirectories(root.resolve("game1"))
   Files.writeString(root.resolve("game1/game.dat"),"A")
-  return DesktopSimpleSession(AppConfig(saveRoot=root.toString()),temp.resolve("state"),versions=versions,suppliedStore=store)
+   return DesktopSimpleSession(AppConfig(saveRoot=root.toString()),temp.resolve("state"),versions=versions,suppliedStore=store,location=location(root))
  }
  private fun transport()=AppendOnlyWebDav("http://127.0.0.1:1","shattered","demo","","")
  private fun edit(session:DesktopSimpleSession,value:String)=Files.writeString(session.root.resolve("game1/game.dat"),value)
@@ -61,7 +62,7 @@ class DesktopSimpleSessionTest {
   assertEquals(first,store.nodes.getValue(second).parentId);assertEquals("",store.nodes.getValue(second).name)
   store.calls.clear();assertTrue(put(desktop).reused);assertEquals(2,store.nodes.size)
   desktop.renameHistory(second,"Named second",desktop.syncHistory())
-  val reopened=DesktopSimpleSession(desktop.config,temp.resolve("state"),versions=versions,suppliedStore=store)
+   val reopened=DesktopSimpleSession(desktop.config,temp.resolve("state"),versions=versions,suppliedStore=store,location=location(desktop.root))
   val history=reopened.readHomeHistory(transport(),true).simple!!.nodes
   assertEquals(listOf("Named second","Named ancestor"),history.map {it.name})
  }
@@ -73,8 +74,8 @@ class DesktopSimpleSessionTest {
   mobile.acceptBaseline(a)
   val bBytes="B".encodeToByteArray()
   val root=Files.createDirectories(temp.resolve("mobile/game1"));Files.write(root.resolve("game.dat"),bBytes)
-  val snapshot=Snapshots.capture(root.parent,Shattered,"demo","",null)
-  val b=assertIs<SaveUploadResult.Complete>(mobile.upload({},{SaveUpload(snapshot.manifest.files,snapshot.zip,"B")})).node
+   val entries=WholeSaveTree.read(root.parent)
+   val b=assertIs<SaveUploadResult.Complete>(mobile.upload({},{SaveUpload(WholeSaveTree.hashes(entries),WholeSaveTree.encode(entries),"B",fullTree=true)})).node
   assertEquals(a,b.parentId)
   desktop.readHomeHistory(transport(),fullHistory=true)
   desktop.restoreCloudHistory(b.hashId,transport(),true,null){true}
@@ -82,7 +83,7 @@ class DesktopSimpleSessionTest {
   edit(desktop,"C");val c=put(desktop).commit.id
   assertEquals(b.hashId,store.nodes.getValue(c).parentId)
   assertEquals(listOf(c,b.hashId,a),SimpleSaveProtocol.history(store,c).map {it.hashId})
-  assertEquals("C",SimpleSaveProtocol.restoreEntries(store.objects.getValue(c),Shattered).getValue("game1/game.dat").decodeToString())
+   assertEquals("C",WholeSaveTree.decode(store.objects.getValue(c)).getValue("game1/game.dat").decodeToString())
  }
 
  @Test fun restoredBranchConfirmationKeepsBParentAndRetainsOtherObjects() {
@@ -104,7 +105,7 @@ class DesktopSimpleSessionTest {
  @Test fun homeRequestCountIsConstantAndHistoryIsExplicit() {
   val store=Memory();val desktop=session(store)
   repeat(12) {edit(desktop,"""{"version":896,"init_ver":896,"turn":$it}""");put(desktop)}
-  val reopened=DesktopSimpleSession(desktop.config,temp.resolve("state"),versions=versions,suppliedStore=store)
+   val reopened=DesktopSimpleSession(desktop.config,temp.resolve("state"),versions=versions,suppliedStore=store,location=location(desktop.root))
   store.calls.clear();assertEquals(1,reopened.readHomeHistory(transport()).simple!!.nodes.size)
   assertEquals(listOf("latest","node"),store.calls)
   assertEquals(12,reopened.readHomeHistory(transport(),true).simple!!.nodes.size)
@@ -129,7 +130,7 @@ class DesktopSimpleSessionTest {
   val jar=temp.resolve("selected.jar");Files.writeString(jar,"readable unknown jar")
   val root=Files.createDirectories(temp.resolve("production-game/game1")).parent
   Files.writeString(root.resolve("game1/game.dat"),"initial")
-  val desktop=DesktopSimpleSession(AppConfig(saveRoot=root.toString(),targetGame=jar.toString()),temp.resolve("production-state"),suppliedStore=Memory())
+   val desktop=DesktopSimpleSession(AppConfig(saveRoot=root.toString(),targetGame=jar.toString()),temp.resolve("production-state"),suppliedStore=Memory(),location=location(root))
   for (value in listOf("""{"version":1}""","""{"version":999999}""","""{"init_ver":922}""","not parseable")) {
    edit(desktop,value)
    val id=put(desktop).commit.id
@@ -160,7 +161,7 @@ class DesktopSimpleSessionTest {
    server.start()
    val root=Files.createDirectories(temp.resolve("http-game/game1"))
    Files.writeString(root.resolve("game.dat"),"""{"version":896,"init_ver":896,"turn":1}""")
-   val desktop=DesktopSimpleSession(AppConfig(saveRoot=root.parent.toString()),temp.resolve("http-state"),versions=versions)
+    val desktop=DesktopSimpleSession(AppConfig(saveRoot=root.parent.toString()),temp.resolve("http-state"),versions=versions,location=location(root.parent))
    val dav=AppendOnlyWebDav(server.url("/").toString(),"shattered","demo","user","fixture")
    server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(404))
    val empty=desktop.readHomeHistory(dav)

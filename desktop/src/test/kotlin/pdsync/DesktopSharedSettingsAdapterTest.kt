@@ -65,7 +65,7 @@ class DesktopSharedSettingsAdapterTest {
   assertFalse(result.actionEnabled(SharedSettingsKey.MAINTENANCE))
   assertTrue(result.actionEnabled(SharedSettingsKey.EXPORT_LOGS))
   assertTrue(result.actionEnabled(SharedSettingsKey.CLOUD_CONNECTION))
-  assertTrue(result.actionEnabled(SharedSettingsKey.SAVE_PATH))
+   assertFalse(result.actionEnabled(SharedSettingsKey.SAVE_PATH))
  }
 
  @Test fun automaticUploadReflectsSavedPauseRatherThanConnectionOrProcessStatus() {

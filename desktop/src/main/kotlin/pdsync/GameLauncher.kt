@@ -114,10 +114,10 @@ internal class GameLauncher(
    if (platform == GameProcessPlatform.UNSUPPORTED) return GameLaunchResult.Failed(DesktopMessages.LAUNCHING_THE_GAME_IS_NOT_SUPPORTED_ON_THIS_SYSTEM.text())
    // No game save-directory override exists. Do not silently launch against another profile.
    try {
-    val location = DefaultProfileLocation(context)
-    val defaultRoot = SafePaths.checked(location.resolve())
-    val selected = selectedSaveRoot?.let { location.requireSelected(it, false) } ?: defaultRoot
-    if (selected != defaultRoot) return GameLaunchResult.Failed(DesktopMessages.THE_SELECTED_SAVE_FOLDER_IS_NOT_THE_GAME_S_DEFAULT_LOCATION_CHECK_THE_PATH.text())
+     val location = DesktopJarSavePaths.location(configuredJar,context)
+     val defaultRoot = runCatching { SafePaths.checked(location.resolve()) }.getOrNull()
+     if (selectedSaveRoot != null && (defaultRoot == null || SafePaths.checked(Path.of(selectedSaveRoot)) != defaultRoot))
+      return GameLaunchResult.Failed(DesktopMessages.THE_SELECTED_SAVE_FOLDER_IS_NOT_THE_GAME_S_DEFAULT_LOCATION_CHECK_THE_PATH.text())
    } catch (_: Exception) { return GameLaunchResult.Failed(DesktopMessages.CANNOT_CONFIRM_THE_GAME_S_SAVE_LOCATION_CHECK_THE_PATH_IN_SETTINGS.text()) }
    val java = javaExecutable() ?: return GameLaunchResult.Failed(DesktopMessages.JAVA_LAUNCHER_NOT_FOUND_INSTALL_JAVA_17_OR_UPDATE_THE_SYNC_APP.text())
    val process = try { start(gameLaunchPlan(target, java, context, platform)) }

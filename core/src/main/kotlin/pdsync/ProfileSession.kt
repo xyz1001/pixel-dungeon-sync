@@ -198,7 +198,8 @@ object ShatteredProfileVersions : ProfileVersions {
 class ProfileSession(
  config: AppConfig, private val stateRoot: Path, val adapter: GameAdapter = Shattered,
  private val versions: ProfileVersions = ShatteredProfileVersions,
- deviceLabel: (() -> String?)? = null
+ deviceLabel: (() -> String?)? = null,
+ wholeTree: Boolean = false
 ) {
  val config = config.validated()
  val root = SafePaths.directory(java.nio.file.Paths.get(this.config.saveRoot))
@@ -215,7 +216,7 @@ class ProfileSession(
   val userHome = System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let { java.nio.file.Paths.get(it).toAbsolutePath().normalize() }
   require(root.parent != null && root != userHome) { CoreSessionMessages.A_DISK_ROOT_OR_YOUR_HOME_FOLDER_CANNOT_BE_SELECTED.text() }
   SafePaths.disjoint(root, state)
-  locked { validateRoot() }
+  locked { if (wholeTree) validateRootStructure() else validateRoot() }
  }
  fun validateRoot(): Int {
   validateRootStructure()

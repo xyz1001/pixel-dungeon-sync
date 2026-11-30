@@ -10,8 +10,8 @@ import kotlin.test.*
 class DesktopSavePathNavigationTest {
  @TempDir lateinit var temp: Path
 
- private fun adapter(path: String) = DesktopSavePathAdapter(path, null,
-  DefaultProfileLocation(SavePathContext("Linux", temp.toString(), emptyMap())))
+ private fun adapter(path: String) = DesktopSavePathAdapter(path, path,
+  DefaultProfileLocation(SavePathContext("Linux", temp.toString(), emptyMap()),GameSavePaths { path }))
 
  @Test fun settingsBackRestoresSavedPathAndPreviousDraftWithoutChangingSavedConfiguration() {
   val original = temp.resolve("original").createDirectory().toString()
@@ -21,7 +21,7 @@ class DesktopSavePathNavigationTest {
    val previousDraft = saved.copy(profile = "previous-draft")
    val configFile = ConfigFile(temp.resolve("${progress.name}.json"))
    configFile.save(saved)
-   val adapter = adapter("stale-draft")
+   val adapter = adapter(original)
    val navigation = DesktopSavePathNavigation()
    val wasOnboarding = progress != OnboardingProgress.COMPLETE
    navigation.beginSettings(adapter, original, previousDraft, wasOnboarding)
@@ -61,13 +61,13 @@ class DesktopSavePathNavigationTest {
   val navigation = DesktopSavePathNavigation()
   adapter.editPath(changed)
   assertNull(navigation.cancel(adapter), "ordinary setup Back still returns to game selection")
-  assertEquals(changed, adapter.state.path)
+   assertEquals(original, adapter.state.path)
 
   navigation.beginSettings(adapter, original, saved, false)
   adapter.editPath(changed)
   navigation.beginSetup() // The host calls this only after the validated path was saved as PENDING.
   assertNull(navigation.cancel(adapter), "after commit, Back stays in the required setup flow")
-  assertEquals(changed, adapter.state.path)
+   assertEquals(original, adapter.state.path)
  }
 
  @Test fun failedPreviewCanStillCancelAndRetainedCallbacksCannotCancelAReopenedEdit() {

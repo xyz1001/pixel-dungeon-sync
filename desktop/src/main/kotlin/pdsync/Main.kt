@@ -72,7 +72,7 @@ internal fun desktopCompletedSetup(config: AppConfig?): Boolean =
 
 /** HOME prepares only the retained target directory; this does not establish sync ancestry. */
 internal fun desktopPrepareSelectedDirectory(config: AppConfig, location: DefaultProfileLocation): Path {
- val root = location.requireSelected(config.selectedSaveRoot ?: location.resolve().toString(), true)
+ val root = location.prepareDefaultDirectory()
  inspectSelectedSaveDirectory(root)
  return root
 }
@@ -109,11 +109,6 @@ internal fun runSyncApplication(
   val setupSelection = remember { SetupSelection(workspace.resolve(".local/setup-game.txt")) }
   val initialResult = remember { runCatching { configFile.load() } }
   var config by remember { mutableStateOf(initialResult.getOrNull()) }
-  val location = remember { DefaultProfileLocation() }
-  val pathResult = remember { runCatching { location.resolve() } }
-  val pathAdapter = remember {
-   DesktopSavePathAdapter(config?.selectedSaveRoot ?: pathResult.getOrNull()?.toString().orEmpty(), pathResult.getOrNull()?.toString(), location)
-  }
   val pathNavigation = remember { DesktopSavePathNavigation() }
   var password by remember { mutableStateOf("") }
   var connected by remember { mutableStateOf(false) }
@@ -127,6 +122,12 @@ internal fun runSyncApplication(
   var connectionAppreciationOnly by remember { mutableStateOf(false) }
   var onboardingActive by remember { mutableStateOf(config == null || config?.onboardingProgress in setOf(OnboardingProgress.PENDING, OnboardingProgress.DEFERRED)) }
   var setupDraft by remember { mutableStateOf(config ?: newConnectionConfig().copy(targetGame = runCatching { setupSelection.load() }.getOrNull().orEmpty())) }
+  val pathTarget=if(onboardingActive) setupDraft.targetGame else config?.targetGame.orEmpty()
+  val location=remember(pathTarget) { DesktopJarSavePaths.location(pathTarget) }
+  val pathResult=remember(pathTarget) { runCatching { location.resolve() } }
+  val pathAdapter=remember(pathTarget) {
+   DesktopSavePathAdapter(pathResult.getOrNull()?.toString().orEmpty(),pathResult.getOrNull()?.toString(),location)
+  }
   var discovery by remember { mutableStateOf<InstallationDiscoveryResult?>(null) }
   var discoveredTarget by remember { mutableStateOf<TargetGame?>(null) }
   var discoveryNotice by remember { mutableStateOf<String?>(null) }
@@ -282,12 +283,14 @@ internal fun runSyncApplication(
    val read = archiveReads.begin()
    localHistoryVerified = false; remoteInspectionReady = false; pendingUploadSourceAvailable = false
    try {
-    val data = withContext(Dispatchers.IO) { diagnosticWork(DiagnosticAction.INSPECT) {
-     if (value == null) location.requireDirectory()
-     else if (prepareSelectedDirectory) desktopPrepareSelectedDirectory(value, location)
-     else location.selected(value)
-     if (value == null) null else {
-      val manager = DesktopSimpleSession(value.copy(saveRoot=location.selected(value).toString()), workspace.resolve(".local/manager"))
+     val data = withContext(Dispatchers.IO) { diagnosticWork(DiagnosticAction.INSPECT) {
+      val binding=value?.let { DesktopJarSavePaths.bind(it.targetGame) }
+      val profileLocation=binding?.location ?: DesktopJarSavePaths.location("")
+      if (value == null) profileLocation.requireDirectory()
+      else if (prepareSelectedDirectory) desktopPrepareSelectedDirectory(value, profileLocation)
+      else profileLocation.requireDirectory()
+      if (value == null) null else {
+       val manager = DesktopSimpleSession(value.copy(saveRoot=profileLocation.requireDirectory().toString()), workspace.resolve(".local/manager"),adapter=requireNotNull(binding).adapter,location=profileLocation)
       val target = runCatching { manager.targetInfo() }
       LoadedProfile(manager, manager.history(), manager.hasPending(), manager.currentVersions(), target.getOrNull(), target.exceptionOrNull()?.message, manager.deviceIdentity(), manager.baselineFiles(), manager.retryablePendingSourceAvailable())
      }
@@ -370,7 +373,7 @@ internal fun runSyncApplication(
     try {
      val result = withContext(Dispatchers.IO) { diagnosticWork(DiagnosticAction.LAUNCH, result = {
       when (it) { is GameLaunchResult.Started, is GameLaunchResult.AlreadyRunning -> DiagnosticResult.SUCCEEDED; else -> DiagnosticResult.FAILED }
-     }) { gameLauncher.launch(saved.targetGame, saved.selectedSaveRoot) } }
+     }) { gameLauncher.launch(saved.targetGame, session?.root?.toString()) } }
      if (!appClosed) {
       launchNotice = result.message
       when (result) {
@@ -518,7 +521,7 @@ internal fun runSyncApplication(
       if (baseline != null) {
        automatic.succeeded(baseline)
        if (isAutomatic && result.conflict == null && ownedExit != null) operationConfig?.let { saved ->
-        if (ownedExit.target == saved.targetGame && ownedExit.saveRoot == saved.selectedSaveRoot)
+        if (ownedExit.target == saved.targetGame && ownedExit.saveRoot == session?.root?.toString())
          gameLauncher.completeExit(ownedExit)
        }
       } else automatic.failed(now, false)
@@ -769,7 +772,7 @@ internal fun runSyncApplication(
    scope.launch {
     var proceed=false
     try {
-     val root=withContext(Dispatchers.IO) { location.requireSelected(selectedPath,true) }
+      val root=withContext(Dispatchers.IO) { location.prepareDefaultDirectory() }
      val next=setupDraft.copy(selectedSaveRoot=root.toString(),onboardingProgress=OnboardingProgress.PENDING)
      withContext(Dispatchers.IO) {
       // Validate the selected directory before persisting it or advancing.
@@ -945,7 +948,7 @@ internal fun runSyncApplication(
       retryable -> DesktopMessages.WAITING_FOR_SAVES_TO_STABILIZE_BEFORE_RETRYING_UPLOAD.text()
       else -> DesktopMessages.AUTOMATIC_UPLOAD_ENABLED.text()
      }
-     val ownedExit = observedConfig?.let { gameLauncher.pendingExit(it.targetGame, it.selectedSaveRoot) }
+     val ownedExit = observedConfig?.let { gameLauncher.pendingExit(it.targetGame, session?.root?.toString()) }
      if (ownedExit != null && (!retryable || automatic.ownsPending(ownedExit)) && automatic.shouldUploadOwned(ownedExit, now, config?.autoUploadPaused != true && OnboardingGate.allowsAutomatic(config?.onboardingProgress, onboardingActive, remoteInspectionReady), connected, state is GameProcessStatus.Stopped, retryable, conflict != null || hasRemoteBranches(), busy)) {
       val baseline = withContext(Dispatchers.IO) { manager.baselineFiles() }
       if (busy || connectingAtStartup || page != Page.HOME || pageGeneration != observedGeneration || config != observedConfig || onboardingActive || config?.onboardingProgress != OnboardingProgress.COMPLETE || !remoteInspectionReady || session !== manager || !connected || appClosed) continue
@@ -1068,7 +1071,7 @@ internal fun runSyncApplication(
         val generation = pageGeneration
         fun current() = !appClosed && page == Page.PATH && pageGeneration == generation
         SharedSettingsScreen(DesktopSharedSettingsAdapter.state(DesktopSettingsContext(
-         config = config, game = targetInfo?.let { gameIdentity(it) }, savePath = config?.selectedSaveRoot ?: pathAdapter.state.path,
+          config = config, game = targetInfo?.let { gameIdentity(it) }, savePath = pathAdapter.state.path,
          hasSession = session != null, connected = connected, pendingUpload = pending,
          currentName = graphHistory?.currentName.orEmpty(), pageActive = false, busy = false,
          connectingAtStartup = false, appClosed = appClosed)), object : SharedSettingsActions {
@@ -1187,11 +1190,7 @@ internal fun runSyncApplication(
           diagnosticExportNotice = null
           when (action) {
            SharedSettingsKey.GAME -> selectTargetGame()
-           SharedSettingsKey.SAVE_PATH -> {
-            val savedPath = config?.selectedSaveRoot?.takeIf { it.isNotBlank() } ?: pathAdapter.state.path
-            pathNavigation.beginSettings(pathAdapter, savedPath, setupDraft, onboardingActive)
-            setupDraft = config ?: newConnectionConfig(); navigate(Page.PATH)
-           }
+            SharedSettingsKey.SAVE_PATH -> Unit
            SharedSettingsKey.CLOUD_CONNECTION -> openConnection(SettingsMode.FULL)
            SharedSettingsKey.AUTOMATIC_UPLOAD -> setAutomaticPaused(config?.autoUploadPaused != true)
            SharedSettingsKey.RECHECK_SAVES -> loadProfile(config)

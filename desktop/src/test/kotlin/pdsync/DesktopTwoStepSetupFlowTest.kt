@@ -55,16 +55,15 @@ class DesktopTwoStepSetupFlowTest {
  @Test fun homeCanPrepareRetainedEmptyDirectoryWithoutAnySaveSnapshotOrBaseline() {
   val selected = temp.resolve("selected/saves")
   val root = desktopPrepareSelectedDirectory(AppConfig(selectedSaveRoot = selected.toString()), location())
-  assertEquals(selected, root)
+   assertEquals(location().resolve(), root)
   assertTrue(root.isDirectory())
   assertTrue(Files.list(root).use { it.findAny().isEmpty })
-  assertFalse(location().resolve().exists(), "a configured selection must not silently switch to the default")
-  assertEquals(listOf(temp.resolve("selected"), selected), Files.walk(temp).use { it.skip(1).toList() })
+   assertFalse(selected.exists(), "a saved path must not redirect the game's fixed path")
  }
 
 
  @Test fun homeOpeningPreparedEmptyDirectoryStillHasNoSyncBaselineOrSnapshot() {
-  val selected = temp.resolve("home-saves")
+   val selected = location().resolve()
   val config = AppConfig(selectedSaveRoot = selected.toString(), onboardingProgress = OnboardingProgress.COMPLETE)
   desktopPrepareSelectedDirectory(config, location())
   val session = location().open(config, temp.resolve("manager"))
@@ -88,10 +87,10 @@ class DesktopTwoStepSetupFlowTest {
  @Test fun preparationRejectsUnrelatedFilesAndUnsafePathsWithoutChangingTheirContents() {
   val unrelated = temp.resolve("unrelated").createDirectory()
   val note = unrelated.resolve("important.txt").apply { writeText("keep") }
-  assertFails { desktopPrepareSelectedDirectory(AppConfig(selectedSaveRoot = unrelated.toString()), location()) }
+   assertEquals(location().resolve(),desktopPrepareSelectedDirectory(AppConfig(selectedSaveRoot = unrelated.toString()), location()))
   assertEquals("keep", note.readText())
   assertEquals(listOf(note), Files.list(unrelated).use { it.toList() })
-  assertFails { desktopPrepareSelectedDirectory(AppConfig(selectedSaveRoot = temp.resolve("../escape").toString()), location()) }
+   assertEquals(location().resolve(),desktopPrepareSelectedDirectory(AppConfig(selectedSaveRoot = temp.resolve("../escape").toString()), location()))
  }
 
  @Test fun hostRoutesGameDirectlyToServiceAndServiceBackToGame() {
@@ -107,9 +106,8 @@ class DesktopTwoStepSetupFlowTest {
   assertFalse(reselect.contains("loadProfile("))
   assertTrue(main.contains("else if (onboardingActive) Page.DISCOVERY else Page.HOME"))
   assertTrue(main.contains("if (connectionReturnPage == Page.DISCOVERY) ConnectionEntryModel.Origin.SETUP"))
-  assertEquals(1, Regex("navigate\\(Page\\.PATH\\)").findAll(main).count(), "only the existing settings entry can open PATH")
-  val settings = main.substringAfter("SharedSettingsKey.SAVE_PATH -> {").substringBefore("SharedSettingsKey.CLOUD_CONNECTION")
-  assertTrue(settings.contains("navigate(Page.PATH)"))
+   assertEquals(0, Regex("navigate\\(Page\\.PATH\\)").findAll(main).count())
+   assertTrue(main.contains("SharedSettingsKey.SAVE_PATH -> Unit"))
   val path = main.substringAfter("Page.PATH -> key(pageGeneration) {").substringBefore("Page.HOME -> SharedHomeScreen")
   assertTrue(path.contains("SharedSavePathDialog("))
   assertTrue(path.contains("SharedSettingsScreen("), "settings stays behind its path modal")
