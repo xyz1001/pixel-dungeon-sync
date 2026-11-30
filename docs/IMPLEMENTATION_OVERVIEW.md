@@ -10,10 +10,10 @@
 
 | 模块 / 目录 | 源码文件数 | 职责定位 |
 | :--- | :--- | :--- |
-| [`core`](../core) | 192 (kt/java) | 核心领域模型、Simple Content-Hash 同步协议、WebDAV 传输、本地锁/备份、路径与 JAR 识别、托管账号客户端、国际化文案 |
+| [`core`](../core) | 185 (kt/java) | 核心领域模型、Simple Content-Hash 同步协议、WebDAV 传输、本地锁/备份、路径与 JAR 识别、托管账号客户端、国际化文案 |
 | [`shared-ui`](../shared-ui) | 74 (kt) | 非独立 Gradle 模块，以源码目录形式同时编入 `desktop` 与 `android-app` 的 Compose (Material 2) 跨端 UI |
 | [`desktop`](../desktop) | 67 (kt) | 桌面端入口、4 步向导、JAR 进程监控与启动器、桌面端同步与本地文件适配器 |
-| [`android-app`](../android-app) | 372 (java/kt) | Android 主应用（含 5,620 行的 `MainActivity.java`、APK 修补重签名、Root/Bridge 双后端、自动同步前台服务） |
+| [`android-app`](../android-app) | 366 (java/kt) | Android 主应用（含 5,619 行的 `MainActivity.java`、APK 修补重签名、Root/Bridge 双后端、自动同步前台服务） |
 | [`android-helper`](../android-helper) | 22 (java) | 免 Root 模式的存档桥组件（编译为 `bridge-runtime.dex` 注入目标游戏 APK，暴露 `SaveBridgeProvider`） |
 | [`android-root`](../android-root) | 36 (java/c) | Root 模式子进程运行器（`RootRunner`）、事务性恢复引擎及 JNI `renameat2` 原生库 |
 | [`server`](../server) | 35 (py/patch) | 托管 WebDAV 后端套件（SFTPGo + 507 配额补丁、`auth_v2` 网关、`managed-service`、`manual-orders` 账本、`feishu-renewal-bot`） |
@@ -164,8 +164,8 @@ sequenceDiagram
 在对全库源码梳理过程中，以下 4 类结构性冗余最为突出，可作为后续精简的重点切入方向：
 
 1. **极度碎片化的微类（Micro-classes）**：
-   - `core/` 存在大量 9~24 行的单函数/单接口文件（如 `WebDavRequestCheck.java`、`EmptySetupCompletion.kt`、`GameCloudIdentity.kt`、`AppPresentation.kt`、`OnboardingGate.kt`、`SavedConnection.kt` 等）。
-   - `android-app/src/main/java` 包含 111 个 Java 文件，充斥大量 19~61 行的 `*Policy`、`*Copy`、`*State` 包装类（如 `ConnectionUpdatePolicy.java` 仅 20 行、`ManualPaymentCopy.java` 19 行、`InstallUiCopy.java` 21 行、`HomeArchiveReadState.java` 26 行等）。
-2. **“微类碎片”与“巨无霸 Activity”并存**：尽管拆出了数十个微小 Policy 类，[`MainActivity.java`](../android-app/src/main/java/io/github/xyz1001/pdsync/android/MainActivity.java) 自身仍高达 **5,620 行（314 KB）**，将安装状态机、设置向导、诊断导出、UI 回调全部耦合在一起。
+   - `core/` 仍有少量 9~24 行的单函数/单接口文件（如 `WebDavRequestCheck.java`、`SavedConnection.kt` 等；`EmptySetupCompletion.kt`、`GameCloudIdentity.kt`、`SimpleSaveProtocol.kt` 等已合并收口）。
+   - `android-app/src/main/java` 包含大量 16~61 行的 `*Policy`、`*Copy`、`*State` 包装类（如 `ManualPaymentCopy.java` 19 行、`InstallUiCopy.java` 21 行、`HomeArchiveReadState.java` 26 行等；`ConnectionUpdatePolicy.java`、`InstalledAppIcons.java` 等死代码已移除）。
+2. **“微类碎片”与“巨无霸 Activity”并存**：尽管拆出了数十个微小 Policy 类，[`MainActivity.java`](../android-app/src/main/java/io/github/xyz1001/pdsync/android/MainActivity.java) 自身仍高达 **5,619 行（314 KB）**，将安装状态机、设置向导、诊断导出、UI 回调全部耦合在一起。
 3. **Java / Kotlin 混写与跨层桥接**：`core` 的 `pdsync.i18n` 与 `io.github.xyz1001.pdsync.android` 使用 Java 编写，`core` 主体与 `shared-ui` 使用 Kotlin，`android-app` 主体用 Java 而 Compose 桥接层用 Kotlin，导致大量纯转发/转换胶水代码。
-4. **过重的诊断、证据与防御性包装**：如 `BridgeDiagnostics.java`（562 行）、`ComparisonProofState.java`（207 行）、`InstalledSourceProof.java`、`PreparationInputEvidence.java`、`ValidatedPreparationCache.java` 等，为单次安装或读取操作引入了多层“证明/凭据”对象。
+4. **过重的诊断、证据与防御性包装**：如 `BridgeDiagnostics.java`（562 行）、`InstalledSourceProof.java`、`PreparationInputEvidence.java`、`ValidatedPreparationCache.java` 等，为单次安装或读取操作引入了多层“证明/凭据”对象（已移除零引用的 `ComparisonProofState.java` 与 `HistoryArrowGeometry.java`）。
