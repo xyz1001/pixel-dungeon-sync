@@ -21,8 +21,10 @@ final class RootArchiveInput extends InputStream {
     }
     @Override public void close(){/* The protocol owns stdin; finish must inspect its EOF. */}
     void verify(int expectedEntries)throws IOException {
-        if(count!=declared||expectedEntries<1||expectedEntries>SaveArchive.MAX_FILES)throw new IOException("Invalid archive count");
-        if((first[0]&255)!=0x50||(first[1]&255)!=0x4b||(first[2]&255)!=3||(first[3]&255)!=4)throw new IOException("Missing local ZIP header");
+        if(count!=declared||expectedEntries<0||expectedEntries>SaveArchive.MAX_ENTRIES)throw new IOException("Invalid archive count");
+        if((first[0]&255)!=0x50||(first[1]&255)!=0x4b
+                ||(expectedEntries == 0 ? (first[2]&255)!=5||(first[3]&255)!=6 : (first[2]&255)!=3||(first[3]&255)!=4))
+            throw new IOException("Missing ZIP header");
         long end=-1;
         for(long at=count-22;at>=Math.max(0,count-tail.length);at--) {
             if(u32(at)==0x06054b50L&&at+22+u16(at+20)==count){end=at;break;}

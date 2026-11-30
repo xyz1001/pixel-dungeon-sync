@@ -37,9 +37,9 @@ public final class RootRestoreHostTests {
         equal(FILE.uid, files.live.entries.get("game1/game.dat").attributes.uid, "target UID preserved");
         Memory same = new Memory();
         Incoming incoming = incoming(same.initial);
-        equal(Outcome.UNCHANGED, ENGINE.restore(same, same.target, incoming, same.initial.hashes()), "same bytes are a no-op");
-        equal(0, same.preparations, "no workspace for unchanged bytes");
-        equal(0, same.operations, "no mutation for unchanged bytes");
+        equal(Outcome.RESTORED, ENGINE.restore(same, same.target, incoming, same.initial.hashes()), "same bytes are republished");
+        equal(1, same.preparations, "workspace for unchanged bytes");
+        check(same.operations > 0, "unchanged entries are removed and installed");
         Memory empty = new Memory(); empty.live = new Tree(Collections.emptyMap()); empty.initial = empty.live;
         equal(Outcome.RESTORED, restore(empty), "restore into empty recognized save tree");
         equal(0600, empty.live.entries.get("game1/game.dat").attributes.mode, "empty target uses private file mode");
@@ -47,7 +47,7 @@ public final class RootRestoreHostTests {
     }
 
     private static void invalidInput() throws Exception {
-        for (String path : Arrays.asList("../game.dat", "/game1/game.dat", "game1/../game.dat", "game1/a.", "game1//x", "game1/x:y", "game1/x\\y", "settings.dat")) {
+        for (String path : Arrays.asList("../game.dat", "/game1/game.dat", "game1/../game.dat", "game1/a.", "game1//x", "game1/x:y", "game1/x\\y")) {
             rejects(() -> new Incoming("fixture", Collections.singletonMap(path, content('a'))), "unsafe path " + path);
         }
         rejects(() -> new Incoming("/arbitrary/path", Collections.singletonMap("badges.dat", content('a'))), "content token is not a path");
@@ -59,7 +59,7 @@ public final class RootRestoreHostTests {
         rejects(() -> new Attributes(UID, UID, 0600, "untrusted\nlabel"), "control characters in label rejected");
         rejects(() -> new Target(hash('a'), "/data/user/0/game/../other", UID, 1, 1, 2), "noncanonical target path");
         rejects(() -> new Tree(Collections.singletonMap("game1/x", file('a'))), "missing parent");
-        rejects(() -> new Tree(Collections.singletonMap("badges.dat", dir())), "global file cannot become directory");
+        check(new Tree(Collections.singletonMap("badges.dat", dir())).hashes().containsKey("badges.dat/"), "arbitrary directory included");
         TreeMap<String, Entry> alias = new TreeMap<>(); alias.put("game1", dir()); alias.put("game1/A", file('a')); alias.put("game1/a", file('b'));
         rejects(() -> new Tree(alias), "case alias");
         Memory stale = new Memory();
@@ -98,7 +98,7 @@ public final class RootRestoreHostTests {
         byte[] changed = encoded.clone(); changed[changed.length / 2] ^= 1;
         rejects(() -> RestoreJournalCodec.decode(changed), "checksum corruption");
         rejects(() -> RestoreJournalCodec.decode(new byte[RestoreJournalCodec.MAX_BYTES + 1]), "oversize journal");
-        rejects(() -> new Journal(3, journal.workspace, journal.before, journal.desired, Phase.FORWARD, 0), "unknown schema");
+        rejects(() -> new Journal(4, journal.workspace, journal.before, journal.desired, Phase.FORWARD, 0), "unknown schema");
         rejects(() -> new Journal(1, journal.workspace, journal.before, journal.desired, Phase.FORWARD, -1), "negative cursor");
         rejects(() -> new Journal(1, journal.workspace, journal.before, journal.desired, Phase.COMMITTED, 0), "premature committed marker");
         rejects(() -> new Journal(1, journal.workspace, journal.before, journal.desired, Phase.ROLLED_BACK, 1), "invalid rollback marker");

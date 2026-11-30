@@ -70,7 +70,7 @@ final class SafeSaveTree {
         TreeMap treeMap2 = new TreeMap();
         treeMap2.put("", strIdentity);
         long[] jArr = {0};
-        walk(this.root, "", file, treeMap, treeMap2, new HashSet<>(), jArr, new int[]{0}, sizes, times, payloads);
+        walk(this.root, "", file, treeMap, treeMap2, new HashSet<>(), jArr, new int[]{0}, new int[]{0}, sizes, times, payloads);
         if (!strIdentity.equals(identity(checkDirectory(this.root)))) {
             throw new BridgeFailure("SAVE_CHANGED", "Save root changed while reading");
         }
@@ -112,7 +112,7 @@ final class SafeSaveTree {
     
     
     private void walk(File directory, String prefix, File copy, Map<String,String> hashes,
-                      Map<String,String> metadata, Set<String> names, long[] total, int[] count,
+                       Map<String,String> metadata, Set<String> names, long[] total, int[] count, int[] fileCount,
                       Map<String,Long> sizes, Map<String,Long> times, Map<String,byte[]> payloads) throws IOException {
         File[] files = directory.listFiles();
         if (files == null) throw new BridgeFailure("SAVE_UNREADABLE", "Cannot list the private save directory");
@@ -123,18 +123,20 @@ final class SafeSaveTree {
         });
         for (File file : files) {
             String name = prefix.isEmpty() ? file.getName() : prefix + "/" + file.getName();
-            if (!SaveArchive.included(name)) continue;
-            if (!SaveArchive.safeName(name) || !names.add(name.toLowerCase(Locale.ROOT)) || ++count[0] > SaveArchive.MAX_ENTRIES)
+            if (!SaveArchive.safeName(name) || !names.add(SaveArchive.aliasKey(name)) || ++count[0] > SaveArchive.MAX_ENTRIES)
                 throw new BridgeFailure("UNSAFE_SAVE_PATH", "Unsafe, aliased, or excessive save path");
             StructStat before = stat(file); requireOwner(before);
             if (OsConstants.S_ISDIR(before.st_mode)) {
                 metadata.put(name, identity(before));
-                walk(file, name, copy, hashes, metadata, names, total, count, sizes, times, payloads);
+                hashes.put(name + "/", SaveArchive.sha256(new byte[0]));
+                if (sizes != null) { sizes.put(name + "/", 0L); times.put(name + "/", AndroidApiCompat.modifiedMillis(before)); }
+                if (copy != null) SaveArchive.ensureParents(copy, new File(copy, name));
+                walk(file, name, copy, hashes, metadata, names, total, count, fileCount, sizes, times, payloads);
                 if (!identity(before).equals(identity(stat(file)))) throw new BridgeFailure("SAVE_CHANGED", "Save directory changed during enumeration");
                 continue;
             }
             requireRegular(before);
-            if (hashes.size() >= SaveArchive.MAX_FILES || before.st_size < 0 || before.st_size > SaveArchive.MAX_BYTES-total[0])
+            if (++fileCount[0] > SaveArchive.MAX_FILES || before.st_size < 0 || before.st_size > SaveArchive.MAX_BYTES-total[0])
                 throw new BridgeFailure("SAVE_TOO_LARGE", "Save exceeds the file count or 64 MiB limit");
             FileDescriptor fd = null;
             try {

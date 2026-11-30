@@ -77,6 +77,14 @@ public final class RootRestoreAdapter implements FileAccess, AutoCloseable {
             archiveInput=os.openDirectory(active,"archive-input");privateRoot(archiveInput);
             Map<String,Content> content=new TreeMap<>();long total=0;
             for(Map.Entry<String,String> item:inventory.hashes.entrySet()) {
+                if(item.getKey().endsWith("/")) {
+                    String path=item.getKey().substring(0,item.getKey().length()-1);
+                    try(Parent parent=parent(archiveInput,path);MutationOs.Handle dir=os.openDirectory(parent.handle,basename(path))) {
+                        Stat stat=os.stat(dir);if(!stat.directory()||stat.uid!=0)throw new IOException("Unsafe archive directory");
+                        content.put(item.getKey(),new Content(item.getValue(),0,Math.max(0,stat.modifiedSeconds*1000)));
+                    }
+                    continue;
+                }
                 try(Parent parent=parent(archiveInput,item.getKey());MutationOs.Handle file=os.openRegular(parent.handle,basename(item.getKey()),false)) {
                     Stat stat=os.stat(file);if(!stat.regular()||stat.uid!=0||stat.links!=1||stat.size<0||stat.size>SaveArchive.MAX_BYTES-total)throw new IOException("Unsafe archive staging");
                     // The archive reader already hashed and fsynced these private files.
@@ -147,7 +155,6 @@ public final class RootRestoreAdapter implements FileAccess, AutoCloseable {
         verifyBindingAndQuiescent(expected);
         if (captured != null) return captured;
         capturedScan = scan(session.filesHandle(), true);
-        SaveArchive.requireCompleteRuns(capturedScan.tree.hashes().keySet());
         captured = new LocalSnapshot(capturedScan.tree, attributes(session.filesHandle()));
         return captured;
     }
@@ -280,18 +287,32 @@ public final class RootRestoreAdapter implements FileAccess, AutoCloseable {
             verifyBindingAndQuiescent(target);
         } catch (IOException failure) { unknown = true; throw failure; }
     }
-    /** Delete only the captured allowlisted tree; never create an old-data/rollback copy. */
+    /** Delete only the captured entries; never retain a separate old-data or rollback copy. */
     private void removeOriginal(Move move) throws IOException {
         stage = RootProtocol.DiagnosticStage.MOVE_OLD;
         Scan current = scanPart(session.filesHandle(), move.topName);
         if (!current.tree.equals(move.expectedEntry)) throw new Failure(Code.CONCURRENT_MUTATION,"Overwrite source changed");
-        known(current.ids,receipt.before,receipt.desired);
-        List<String> paths = new ArrayList<>(move.expectedEntry.entries.keySet()); Collections.reverse(paths);
+        removeOriginalEntries(current);
+    }
+    @Override public void finishPartialRemoval(Workspace workspace, Move move, Layout observed) throws IOException {
+        if (move.to != Area.REMOVED || !inspect(workspace).equals(observed))
+            throw new Failure(Code.CONCURRENT_MUTATION,"Partial removal layout changed");
+        Scan current = scanPart(session.filesHandle(), move.topName);
+        if (current.tree.entries.isEmpty() || current.tree.entries.size() >= move.expectedEntry.entries.size())
+            throw new Failure(Code.CONCURRENT_MUTATION,"Partial removal is not a strict subset");
+        for (Map.Entry<String,Entry> item : current.tree.entries.entrySet())
+            if (!item.getValue().equals(move.expectedEntry.entries.get(item.getKey())))
+                throw new Failure(Code.CONCURRENT_MUTATION,"Partial removal source changed");
+        removeOriginalEntries(current);
+    }
+    private void removeOriginalEntries(Scan current) throws IOException {
+        known(current.ids,receipt.before,null);
+        List<String> paths = new ArrayList<>(current.tree.entries.keySet()); Collections.reverse(paths);
         captured = null; capturedScan = null; finalReadback = false;
         for (String path : paths) {
             verifyBindingAndQuiescent(target);
             try (Parent parent = parent(session.filesHandle(),path)) {
-                Entry entry = move.expectedEntry.entries.get(path);
+                Entry entry = current.tree.entries.get(path);
                 verifyCleanupNode(parent.handle,basename(path),entry,receipt.before.get(path));
                 if (entry.directory()) os.rmdir(parent.handle,basename(path)); else os.unlink(parent.handle,basename(path));
                 os.sync(parent.handle);
@@ -525,10 +546,7 @@ public final class RootRestoreAdapter implements FileAccess, AutoCloseable {
         return scan(root, live, null);
     }
     private Scan scan(MutationOs.Handle root, boolean live, Map<String,byte[]> content) throws IOException {
-        if (live) {
-            SaveDirectoryPolicy.Content layout = session.rootContent();
-            if (!layout.transferable()) throw new RootFailure(RootProtocol.Status.UNRECOGNIZED_LAYOUT);
-        } else privateRoot(root);
+        if (!live) privateRoot(root);
         Map<String,Entry> entries = new TreeMap<>(); Map<String,String> ids = new TreeMap<>();
         walk(root,"",entries,ids,new HashSet<>(),new long[]{0},new int[]{0},live,content);
         return new Scan(new Tree(entries), ids);
@@ -544,14 +562,13 @@ public final class RootRestoreAdapter implements FileAccess, AutoCloseable {
         List<String> names = new ArrayList<>(os.children(directory, SaveArchive.MAX_ENTRIES)); Collections.sort(names);
         for (String leaf : names) {
             String path = prefix.isEmpty() ? leaf : prefix + "/" + leaf;
-            if (liveRoot && !SaveArchive.included(path)) continue;
             readEntry(directory,leaf,path,entries,ids,folded,bytes,count,content);
         }
         if (!before.identity().equals(os.stat(directory).identity())) throw new Failure(Code.CONCURRENT_MUTATION,"Directory changed during scan");
     }
     private void readEntry(MutationOs.Handle parent, String leaf, String path, Map<String,Entry> entries,
             Map<String,String> ids, Set<String> folded, long[] total, int[] count, Map<String,byte[]> content) throws IOException {
-        if (!SaveArchive.safeName(path) || !folded.add(path.toLowerCase(Locale.ROOT)) || ++count[0] > SaveArchive.MAX_ENTRIES)
+        if (!SaveArchive.safeName(path) || !folded.add(SaveArchive.aliasKey(path)) || ++count[0] > SaveArchive.MAX_ENTRIES)
             throw new RootFailure(RootProtocol.Status.UNSAFE_PATH);
         Stat before = os.childStat(parent,leaf); gameOwned(before);
         if (before.directory()) {

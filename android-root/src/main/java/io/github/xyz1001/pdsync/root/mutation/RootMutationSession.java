@@ -205,7 +205,7 @@ public final class RootMutationSession implements AutoCloseable {
     private Parent parentDirectory(String relative) throws IOException {
         if (relative == null) fail(Code.UNSAFE);
         if (relative.isEmpty()) return new Parent(files, "", false);
-        if (!SaveArchive.safeName(relative) || !relative.matches("game[0-9]+(?:/.+)?")) fail(Code.UNSAFE);
+        if (!SaveArchive.safeName(relative)) fail(Code.UNSAFE);
         MutationOs.Handle current = files; boolean owned = false;
         try {
             for (String part : relative.split("/")) {
@@ -576,7 +576,7 @@ public final class RootMutationSession implements AutoCloseable {
                 || value.equals(LOCK) || value.equals(JOURNAL)) fail(Code.UNSAFE);
     }
     private static void requireLiveName(String relative) throws IOException {
-        if (!SaveArchive.safeName(relative) || relative.matches("game[0-9]+")) fail(Code.UNSAFE);
+        if (!SaveArchive.safeName(relative)) fail(Code.UNSAFE);
     }
     private static String parentName(String relative) { int n = relative.lastIndexOf('/'); return n < 0 ? "" : relative.substring(0, n); }
     private static String basename(String relative) { return relative.substring(relative.lastIndexOf('/') + 1); }

@@ -39,9 +39,22 @@ class AndroidFacadeReconstructionTest {
         var target = AndroidGameTarget(identity, "synthetic-896", 896, "b".repeat(64), "c".repeat(64))
         var exports = 0; var restores = 0; var targets = 0
         var failRestore = false
+        var wholeTreeMode = false
         var afterExport: (() -> Unit)? = null
         var beforeRestore: ((Path, Map<String, String>) -> Unit)? = null
         override fun targetGame(): AndroidGameTarget { targets++; return target }
+        override fun supportsWholeSaveTree() = wholeTreeMode
+        override fun exportArchive():ByteArray? {
+            if (!wholeTreeMode) return null
+            exports++
+            val entries=linkedMapOf<String,ByteArray>()
+            files.forEach { (name, bytes) ->
+                var parent=name.substringBeforeLast('/', "")
+                while(parent.isNotEmpty()) { entries["$parent/"]=byteArrayOf();parent=parent.substringBeforeLast('/', "") }
+                entries[name]=bytes
+            }
+            return WholeSaveTree.encode(entries)
+        }
         override fun exportTo(emptyDestination: Path) {
             exports++
             assertTrue(Files.list(emptyDestination).use { !it.findAny().isPresent })
@@ -171,7 +184,7 @@ class AndroidFacadeReconstructionTest {
     }
 
     @Test fun freshBuiltInSetupPreparesMissingNamespaceThenPerformsRealComparisonWithoutUpload() {
-        val bridge = FakeBridge()
+        val bridge = FakeBridge().also { it.wholeTreeMode = true }
         okhttp3.mockwebserver.MockWebServer().use { server ->
             val directories = mutableSetOf("/")
             server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {

@@ -89,7 +89,7 @@ public final class MutationHostTests {
             }
             code(RootMutationSession.Code.UNSAFE, () -> s.createPrivate("../escape", read, attr));
             code(RootMutationSession.Code.UNSAFE, () -> s.createPrivate("lock", read, attr));
-            code(RootMutationSession.Code.UNSAFE, () -> s.openLive("settings.dat"));
+            code(RootMutationSession.Code.UNSAFE, () -> s.openLive("../settings.dat"));
             os.beforeRead = () -> { live.bytes = bytes("changed!"); live.mtime++; live.ctime++; };
             code(RootMutationSession.Code.CHANGED, () -> s.readLive(f, 100));
         }

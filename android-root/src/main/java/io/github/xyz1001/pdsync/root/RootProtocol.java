@@ -298,7 +298,7 @@ public final class RootProtocol {
                 || !(response.contentFingerprint.isEmpty() || RootBinding.isHash(response.contentFingerprint))
                 || !response.contentState.matches("[A-Z_]{0,48}")
                 || !response.observationState.matches("UNKNOWN|FOREGROUND|BACKGROUND|CACHED|ABSENT")
-                || response.fileCount < 0 || response.fileCount > SaveArchive.MAX_FILES
+                || response.fileCount < 0 || response.fileCount > SaveArchive.MAX_ENTRIES
                 || response.contentBytes < 0 || response.contentBytes > SaveArchive.MAX_BYTES
                 || response.archiveLength < 0 || response.archiveLength > (response.command==Command.READ_SNAPSHOT ? SaveArchive.MAX_OBSERVATION_BYTES : SaveArchive.MAX_BYTES)
                 || (response.status != Status.OK && (response.archiveLength != 0 || response.reliable))

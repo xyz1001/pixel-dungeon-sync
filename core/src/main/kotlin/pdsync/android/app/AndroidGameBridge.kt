@@ -6,6 +6,8 @@ import java.util.Collections
 import pdsync.Snapshot
 
 interface AndroidGameBridge {
+ /** Explicit backend evidence that export and verified restore cover the entire files tree. */
+ fun supportsWholeSaveTree(): Boolean = false
  /** Operation-local archive; null means unsupported and no export has occurred. */
  fun exportArchive(): ByteArray? = null
  fun exportTo(emptyDestination: Path)
@@ -36,7 +38,7 @@ class AndroidSaveObservation(
  val byteCount:Long = this.inventory.values.sumOf { it.size }
  internal val summaryEntries:Map<String,ByteArray>
  init {
-  require(this.inventory.size<=pdsync.MAX_SNAPSHOT_FILES && byteCount<=pdsync.MAX_SNAPSHOT_BYTES)
+   require(this.inventory.size<=pdsync.MAX_SNAPSHOT_FILES && byteCount<=pdsync.MAX_SNAPSHOT_BYTES)
   this.inventory.keys.forEach { name ->
    require(pdsync.safePath(name) && pdsync.Shattered.includes(name) && !pdsync.isDirectoryMetadata(name))
   }
@@ -65,19 +67,23 @@ class AndroidSaveObservation(
  * Successful whole-request verification by the selected backend after its actual readback.
  * The receipt is operation-local evidence; it is never stored as a reusable live-save cache.
  */
-class AndroidRestoreReceipt(
+class AndroidRestoreReceipt @JvmOverloads constructor(
  val target: AndroidGameTarget,
  files: Map<String, String>,
- val byteCount: Long
+ val byteCount: Long,
+ fullTree: Boolean = false
 ) {
  val files: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(files))
  init {
   require(byteCount in 0..pdsync.MAX_SNAPSHOT_BYTES.toLong())
-  require(this.files.size <= pdsync.MAX_SNAPSHOT_FILES)
-  this.files.forEach { (name, digest) ->
-   require(pdsync.safePath(name) && pdsync.Shattered.includes(name) && !pdsync.isDirectoryMetadata(name))
-   require(Regex("[0-9a-f]{64}").matches(digest))
-  }
+   if(fullTree) pdsync.WholeSaveTree.validateHashes(this.files)
+   else {
+    require(this.files.size <= pdsync.MAX_SNAPSHOT_FILES)
+    this.files.forEach { (name, digest) ->
+     require(pdsync.safePath(name) && pdsync.Shattered.includes(name) && !pdsync.isDirectoryMetadata(name))
+     require(Regex("[0-9a-f]{64}").matches(digest))
+    }
+   }
  }
 }
 

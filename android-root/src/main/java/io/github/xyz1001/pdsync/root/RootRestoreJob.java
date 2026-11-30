@@ -34,8 +34,8 @@ public final class RootRestoreJob {
                 Incoming incoming=adapter.receive(frame); // Exact archive + outer EOF verified before any live operation.
                 LocalSnapshot before=adapter.capture(adapter.target());
                 String currentFingerprint=SaveArchive.fingerprint(before.tree.hashes());
-                if(!currentFingerprint.equals(request.expectedCurrentFingerprint)
-                        && !currentFingerprint.equals(request.desiredFingerprint))throw new RootFailure(Status.RESTORE_CONFLICT);
+                if(!currentFingerprint.equals(request.expectedCurrentFingerprint))throw new RootFailure(Status.RESTORE_CONFLICT);
+                stage=DiagnosticStage.UID_STATE; requireQuiescent(request.binding); stage=DiagnosticStage.NONE;
                 RootRestoreTransaction.Outcome result=engine.restore(adapter,adapter.target(),incoming,before.tree.hashes());
                 outcome=result==RootRestoreTransaction.Outcome.UNCHANGED?RootProtocol.Outcome.UNCHANGED:
                     result==RootRestoreTransaction.Outcome.RESTORED_CLEANUP_PENDING?RootProtocol.Outcome.RESTORED_CLEANUP_PENDING:RootProtocol.Outcome.RESTORED;
@@ -43,6 +43,7 @@ public final class RootRestoreJob {
             } else {
                 frame.finish(); boolean pending=adapter.pending();
                 if(!pending)throw new RootFailure(Status.NO_PENDING_RECOVERY);
+                stage=DiagnosticStage.UID_STATE; requireQuiescent(request.binding); stage=DiagnosticStage.NONE;
                 adapter.resumePrepared();
                 Journal journal=adapter.readJournal(adapter.target());
                 RootRestoreTransaction.Outcome result=journal==null?RootRestoreTransaction.Outcome.RECOVERED:engine.recover(adapter,adapter.target());
@@ -68,6 +69,9 @@ public final class RootRestoreJob {
     }
     private void requireFullBinding(RootBinding expected)throws IOException {
         if(!expected.matchesInstalled(runtime.installed(expected)))throw new RootFailure(Status.BINDING_MISMATCH);
+    }
+    private void requireQuiescent(RootBinding binding)throws IOException {
+        if(!runtime.observe(binding.uid).quiescent())throw new RootFailure(Status.BUSY);
     }
     static Response failure(Request request,Throwable failure,DiagnosticStage stage) {
         Status status=request.command==Command.RECOVER?Status.RECOVERY_FAILED:Status.RESTORE_FAILED;

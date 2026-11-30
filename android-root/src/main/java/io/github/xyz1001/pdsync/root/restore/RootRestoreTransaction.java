@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -121,7 +120,7 @@ public final class RootRestoreTransaction {
         @Override public int hashCode() { return Objects.hash(attributes, content); }
     }
 
-    /** Complete included tree, including empty directories. Excluded game files stay outside it. */
+    /** Complete save tree, including empty directories. */
     public static final class Tree {
         public final SortedMap<String, Entry> entries;
         public Tree(Map<String, Entry> entries) throws IOException {
@@ -130,11 +129,8 @@ public final class RootRestoreTransaction {
             long bytes = 0; int files = 0;
             for (Map.Entry<String, Entry> item : entries.entrySet()) {
                 String path = item.getKey(); Entry entry = item.getValue();
-                require(safeName(path) && entry != null && folded.add(path.toLowerCase(Locale.ROOT)),
+                require(safeName(path) && entry != null && folded.add(io.github.xyz1001.pdsync.bridge.SaveArchive.aliasKey(path)),
                         Code.INVALID_INPUT, "Unsafe, aliased or missing tree entry");
-                require(!entry.directory() || path.matches("game[0-9]+(?:/.+)?"),
-                        Code.INVALID_INPUT, "Only game slots may contain directories");
-                require(entry.directory() || !path.matches("game[0-9]+"), Code.INVALID_INPUT, "Slot root must be a directory");
                 if (!entry.directory()) {
                     bytes += entry.content.bytes; files++;
                     require(bytes <= MAX_BYTES && files <= MAX_FILES, Code.INVALID_INPUT, "Excessive file content");
@@ -151,7 +147,8 @@ public final class RootRestoreTransaction {
         public SortedMap<String, String> hashes() {
             TreeMap<String, String> hashes = new TreeMap<>();
             for (Map.Entry<String, Entry> item : entries.entrySet())
-                if (!item.getValue().directory()) hashes.put(item.getKey(), item.getValue().content.sha256);
+                hashes.put(item.getValue().directory() ? item.getKey() + "/" : item.getKey(),
+                        item.getValue().directory() ? io.github.xyz1001.pdsync.bridge.SaveArchive.sha256(new byte[0]) : item.getValue().content.sha256);
             return Collections.unmodifiableSortedMap(hashes);
         }
         Set<String> topNames() {
@@ -175,11 +172,14 @@ public final class RootRestoreTransaction {
         public final SortedMap<String, Content> files;
         public Incoming(String contentToken, Map<String, Content> files) throws IOException {
             require(contentToken != null && contentToken.matches("[A-Za-z0-9_-]{1,96}")
-                    && files != null && !files.isEmpty() && files.size() <= MAX_FILES,
+                    && files != null && files.size() <= MAX_ENTRIES,
                     Code.INVALID_INPUT, "Invalid prepared content");
             TreeMap<String, Content> copy = new TreeMap<>(); long bytes = 0;
             for (Map.Entry<String, Content> item : files.entrySet()) {
-                require(safeName(item.getKey()) && !item.getKey().matches("game[0-9]+") && item.getValue() != null,
+                boolean directory = item.getKey().endsWith("/");
+                String path = directory ? item.getKey().substring(0, item.getKey().length() - 1) : item.getKey();
+                require(safeName(path) && item.getValue() != null
+                        && (!directory || (item.getValue().bytes == 0 && item.getValue().sha256.equals(io.github.xyz1001.pdsync.bridge.SaveArchive.sha256(new byte[0])))),
                         Code.INVALID_INPUT, "Invalid prepared file");
                 bytes += item.getValue().bytes;
                 require(bytes <= MAX_BYTES, Code.INVALID_INPUT, "Incoming content exceeds limit");
@@ -252,7 +252,7 @@ public final class RootRestoreTransaction {
 
     /** Validating constructor is also the adapter's journal-deserialization boundary. */
     public static final class Journal {
-        public static final int SCHEMA = 2;
+        public static final int SCHEMA = 3;
         public final int schema;
         public final Workspace workspace;
         public final Tree before, desired;
@@ -261,7 +261,7 @@ public final class RootRestoreTransaction {
         public final int cursor;
         private final List<Move> moves;
         public Journal(int schema, Workspace workspace, Tree before, Tree desired, Phase phase, int cursor) throws IOException {
-            require((schema == 1 || schema == SCHEMA) && workspace != null && before != null && desired != null && phase != null,
+            require((schema == 1 || schema == 2 || schema == SCHEMA) && workspace != null && before != null && desired != null && phase != null,
                     Code.INVALID_INPUT, "Invalid restore journal");
             requireOwned(before, workspace.target.gameUid); requireOwned(desired, workspace.target.gameUid);
             this.schema = schema;
@@ -343,6 +343,10 @@ public final class RootRestoreTransaction {
          * On failure the move may or may not have happened; the engine reconciles before retry.
          */
         void move(Workspace workspace, Move move) throws IOException;
+        /** Resume a proven partial schema-3 deletion, revalidating the complete layout first. */
+        default void finishPartialRemoval(Workspace workspace, Move move, Layout observed) throws IOException {
+            throw new Failure(Code.CONCURRENT_MUTATION, "Partial removal recovery unsupported");
+        }
         /** Fsync all relevant directories before recording an observed uncertain move. */
         void sync(Workspace workspace) throws IOException;
         /** Durable compare-and-replace journal; expected=null only for first publication. */
@@ -371,8 +375,6 @@ public final class RootRestoreTransaction {
             requireOwned(local.tree, target.gameUid);
             require(local.rootAttributes.uid == target.gameUid, Code.TARGET_CHANGED, "Unexpected game-root owner");
             require(local.tree.hashes().equals(expected), Code.STALE_EXPORT, "Game save changed since comparison");
-            // Byte-identical restore is a true filesystem no-op, including metadata.
-            if (local.tree.hashes().equals(incoming.hashes())) return Outcome.UNCHANGED;
             Tree desired = desired(local, incoming, target.gameUid);
             String transactionId = UUID.randomUUID().toString();
             Workspace workspace = files.prepare(target, transactionId, incoming, desired, local.tree);
@@ -477,6 +479,17 @@ public final class RootRestoreTransaction {
         int cursor = journal.cursor;
         if (!actual.equals(journal.expectedLayout(cursor))) {
             int uncertainCursor = cursor + (journal.phase == Phase.FORWARD ? 1 : -1);
+            if (journal.schema == 3 && journal.phase == Phase.FORWARD && cursor < journal.moves.size()) {
+                Move move = journal.moves.get(cursor);
+                if (move.to == Area.REMOVED && partialRemoval(journal.expectedLayout(cursor), actual, move)) {
+                    files.finishPartialRemoval(journal.workspace, move, actual);
+                    files.sync(journal.workspace);
+                    verify(files, journal, cursor + 1);
+                    Journal next = journal.at(journal.phase, cursor + 1);
+                    files.saveJournal(journal, next);
+                    return next;
+                }
+            }
             require(uncertainCursor >= 0 && uncertainCursor <= journal.moves.size()
                     && actual.equals(journal.expectedLayout(uncertainCursor)), Code.CONCURRENT_MUTATION,
                     "Workspace is not either permitted crash state; no recovery writes made");
@@ -488,6 +501,19 @@ public final class RootRestoreTransaction {
         files.sync(journal.workspace);
         verify(files, journal, cursor);
         return journal;
+    }
+
+    private static boolean partialRemoval(Layout expected, Layout actual, Move move) throws IOException {
+        if (!actual.incoming.equals(expected.incoming) || !actual.displaced.equals(expected.displaced)
+                || !actual.backup.equals(expected.backup)) return false;
+        Tree remaining = actual.live.part(move.topName);
+        if (remaining.entries.isEmpty() || remaining.entries.size() >= move.expectedEntry.entries.size()) return false;
+        for (Map.Entry<String, Entry> entry : remaining.entries.entrySet())
+            if (!entry.getValue().equals(move.expectedEntry.entries.get(entry.getKey()))) return false;
+        TreeMap<String, Entry> reconstructed = new TreeMap<>(expected.live.entries);
+        for (String path : move.expectedEntry.entries.keySet()) reconstructed.remove(path);
+        reconstructed.putAll(remaining.entries);
+        return actual.live.equals(new Tree(reconstructed));
     }
 
     private Outcome finish(FileAccess files, Journal terminal) throws IOException {
@@ -517,8 +543,10 @@ public final class RootRestoreTransaction {
         requireOwned(local.tree, gameUid);
         TreeMap<String, Entry> result = new TreeMap<>();
         for (Map.Entry<String, Content> file : incoming.files.entrySet()) {
-            String path = file.getKey();
-            result.put(path, new Entry(localAttributes(local, path, false), file.getValue()));
+            boolean isDirectory = file.getKey().endsWith("/");
+            String path = isDirectory ? file.getKey().substring(0, file.getKey().length() - 1) : file.getKey();
+            Entry previous = result.put(path, new Entry(localAttributes(local, path, isDirectory), isDirectory ? null : file.getValue()));
+            require(previous == null || previous.directory() && isDirectory, Code.INVALID_INPUT, "Incoming file shadows a directory");
             String directory = parent(path);
             while (!directory.isEmpty()) {
                 Entry prior = result.putIfAbsent(directory, new Entry(localAttributes(local, directory, true), null));
@@ -531,8 +559,7 @@ public final class RootRestoreTransaction {
 
     private static Attributes localAttributes(LocalSnapshot local, String path, boolean directory) throws IOException {
         Entry existing = local.tree.entries.get(path);
-        if (existing != null) {
-            require(existing.directory() == directory, Code.METADATA_AMBIGUOUS, "Local entry type would change");
+        if (existing != null && existing.directory() == directory) {
             return existing.attributes;
         }
         String parent = parent(path); Attributes exemplar = null;
@@ -550,8 +577,7 @@ public final class RootRestoreTransaction {
         String ancestor = parent;
         while (!ancestor.isEmpty()) {
             Entry entry = local.tree.entries.get(ancestor);
-            if (entry != null) {
-                require(entry.directory(), Code.METADATA_AMBIGUOUS, "Local ancestor is not a directory");
+            if (entry != null && entry.directory()) {
                 return entry.attributes.privateMode(directory);
             }
             ancestor = parent(ancestor);
@@ -564,7 +590,9 @@ public final class RootRestoreTransaction {
         List<Move> old = new ArrayList<>(), fresh = new ArrayList<>();
         for (String name : all) {
             Tree prior = before.part(name), next = desired.part(name);
-            if (prior.equals(next)) continue;
+            // Schema 1/2 journals used a differential plan. Never reinterpret an
+            // interrupted legacy transaction using the whole-tree replacement plan.
+            if (schema < 3 && prior.equals(next)) continue;
             if (!prior.entries.isEmpty()) old.add(new Move(Area.LIVE, schema == 1 ? Area.DISPLACED : Area.REMOVED, name, prior));
             if (!next.entries.isEmpty()) fresh.add(new Move(Area.INCOMING, Area.LIVE, name, next));
         }
@@ -580,11 +608,15 @@ public final class RootRestoreTransaction {
                 Code.TARGET_CHANGED, "Included entry is owned by another UID");
     }
     private static SortedMap<String, String> checkedHashes(Map<String, String> hashes) throws IOException {
-        require(hashes.size() <= MAX_FILES, Code.INVALID_INPUT, "Excessive expected inventory");
+        require(hashes.size() <= MAX_ENTRIES, Code.INVALID_INPUT, "Excessive expected inventory");
         TreeMap<String, String> copy = new TreeMap<>(); Set<String> folded = new HashSet<>();
         for (Map.Entry<String, String> entry : hashes.entrySet()) {
-            require(safeName(entry.getKey()) && !entry.getKey().matches("game[0-9]+") && hash(entry.getValue())
-                    && folded.add(entry.getKey().toLowerCase(Locale.ROOT)), Code.INVALID_INPUT, "Invalid expected file hash");
+            String key = entry.getKey();
+            boolean directory = key != null && key.endsWith("/");
+            String path = directory ? key.substring(0, key.length() - 1) : key;
+            require(safeName(path) && hash(entry.getValue())
+                    && (!directory || entry.getValue().equals(io.github.xyz1001.pdsync.bridge.SaveArchive.sha256(new byte[0])))
+                    && folded.add(io.github.xyz1001.pdsync.bridge.SaveArchive.aliasKey(path)), Code.INVALID_INPUT, "Invalid expected file hash");
             copy.put(entry.getKey(), entry.getValue());
         }
         return Collections.unmodifiableSortedMap(copy);
@@ -594,12 +626,7 @@ public final class RootRestoreTransaction {
     private static boolean hash(String value) { return value != null && value.matches("[0-9a-f]{64}"); }
     private static boolean uuid(String value) { return value != null && value.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"); }
     private static boolean safeName(String path) {
-        if (path == null || path.length() > 1024 || path.isEmpty()) return false;
-        if (!path.equals("rankings.dat") && !path.equals("badges.dat") && !path.equals("journal.dat")
-                && !path.matches("game[0-9]+(?:/.+)?")) return false;
-        for (String piece : path.split("/", -1))
-            if (!piece.matches("[A-Za-z0-9_.-]+") || piece.equals(".") || piece.equals("..") || piece.endsWith(".")) return false;
-        return true;
+        return io.github.xyz1001.pdsync.bridge.SaveArchive.safeName(path);
     }
     private static void require(boolean value, Code code, String message) throws Failure {
         if (!value) throw new Failure(code, message);

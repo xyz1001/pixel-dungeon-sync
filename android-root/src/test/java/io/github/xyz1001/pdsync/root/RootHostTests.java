@@ -228,7 +228,7 @@ public final class RootHostTests {
         FakeFs fs = new FakeFs(); fs.file("rankings.dat", "synthetic rankings"); fs.file("game1/game.dat", "synthetic run"); fs.file("game1/depth1.dat", "synthetic level");
         fs.file("profileInstalled", "runtime marker"); fs.file("profileinstaller_profileWrittenFor_lastUpdateTime.dat", "runtime marker"); fs.file("keybinds.dat", "user setting"); fs.file("settings.dat", "excluded");
         RootSaveTree.Snapshot snapshot = tree(fs).scan(true);
-        check(snapshot.inventory.hashes.size() == 3, "complete save allowlist and marker exclusions");
+        check(snapshot.inventory.hashes.size() == 8, "whole tree includes settings, markers and directories");
         check(snapshot.same(tree(fs).scan(false)), "repeat stable snapshot");
         byte[] archive = tree(fs).archive(snapshot); Map<String,String> hashes = new TreeMap<>();
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
@@ -237,20 +237,21 @@ public final class RootHostTests {
         check(hashes.equals(snapshot.inventory.hashes), "archive exact inventory hashes");
         check(tree(new FakeFs()).archive(tree(new FakeFs()).scan(true)).length == 22, "API26 canonical empty ZIP");
         FakeFs excluded = new FakeFs(); excluded.file("profileInstalled","x");
-        check(tree(excluded).scan(false).contentState.equals("NO_TRANSFERABLE_FILES"), "regular runtime marker excluded");
+        check(tree(excluded).scan(false).contentState.equals("ALLOWLISTED_FILES_PRESENT"), "regular runtime marker included");
         for (String marker : new String[]{"profileInstalled","profileinstaller_profileWrittenFor_lastUpdateTime.dat","keybinds.dat"}) {
             for (int type : new int[]{RootFileSystem.Stat.DIRECTORY,RootFileSystem.Stat.SYMLINK}) {
                 FakeFs wrongType = new FakeFs(); wrongType.put(marker,type,null);
-                bad(() -> tree(wrongType).scan(false), "marker impostor not excluded");
+                if (type == RootFileSystem.Stat.DIRECTORY) check(tree(wrongType).scan(false).inventory.hashes.containsKey(marker + "/"), "empty directory included");
+                else bad(() -> tree(wrongType).scan(false), "symlink rejected");
             }
         }
         for (String name : new String[]{"unknown.dat","profileInstalled-copy","profileinstaller_profileWrittenFor_lastUpdateTime.dat.bak"}) {
-            FakeFs unknown = new FakeFs(); unknown.file(name,"x"); bad(() -> tree(unknown).scan(false), "unknown layout");
+            FakeFs unknown = new FakeFs(); unknown.file(name,"x"); check(tree(unknown).scan(false).inventory.hashes.containsKey(name), "arbitrary file included");
         }
         FakeFs nested = new FakeFs(); nested.file("game1/game.dat","x"); nested.put("game1/linked",RootFileSystem.Stat.SYMLINK,null);
         bad(() -> tree(nested).scan(false), "nested symlink");
         FakeFs incomplete = new FakeFs(); incomplete.file("game1/depth1.dat","x");
-        bad(() -> tree(incomplete).scan(false), "incomplete run");
+        check(tree(incomplete).scan(false).inventory.hashes.containsKey("game1/depth1.dat"), "incomplete run included");
         FakeFs names = new FakeFs(); names.file("game1/game.dat","x"); names.file("game1/GAME.dat","y");
         bad(() -> tree(names).scan(false), "case collision");
         FakeFs wrongOwner = new FakeFs(); wrongOwner.file("rankings.dat","x").uid = 0;
@@ -424,7 +425,7 @@ public final class RootHostTests {
         ByteArrayOutputStream wire=new ByteArrayOutputStream(), payload=new ByteArrayOutputStream(); RootProtocol.writeResponse(wire,reply);
         RootProtocol.Response decoded=RootProtocol.readResponse(new ByteArrayInputStream(wire.toByteArray()),payload); RootProtocol.requireReplyMatches(request,decoded);
         SaveArchive.Observation observation=SaveArchive.readObservation(new ByteArrayInputStream(payload.toByteArray()));
-        check(observation.inventory.hashes.size()==3&&observation.payloads.size()==2,"observation full inventory subset bytes");
+        check(observation.inventory.hashes.size()==4&&observation.inventory.hashes.containsKey("game1/")&&observation.payloads.size()==2,"observation full inventory subset bytes");
         check(observation.inventory.fingerprint().equals(reply.contentFingerprint)&&observation.inventory.bytes==reply.contentBytes,"observation receipt matches payload");
         check(!observation.payloads.containsKey("game1/level.dat"),"no full-save archive payload");
         check(observation.modifiedMillis.get("game1/game.dat")==1123L,"root preserves actual subsecond timestamp");

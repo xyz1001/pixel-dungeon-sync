@@ -82,12 +82,13 @@ class SharedBranchChoiceDialogRenderTest {
     @org.junit.jupiter.api.io.TempDir lateinit var flowRoot: Path
     private val flowIdentity=AndroidGameIdentity("com.shatteredpixel.shatteredpixeldungeon","Synthetic", "a".repeat(64),AndroidSaveCapabilities(802,896))
     private val flowConnection=AndroidConnection("https://dav.example.test/synthetic/","synthetic","fixture-only","hero")
-    private fun flowFiles(turn:Int)=linkedMapOf("game1/game.dat" to """{"version":896,"init_ver":896,"turn":$turn}""".encodeToByteArray(),"game1/depth1.dat" to byteArrayOf(turn.toByte()))
+    private fun flowFiles(turn:Int)=linkedMapOf("game1/" to byteArrayOf(),"game1/game.dat" to """{"version":896,"init_ver":896,"turn":$turn}""".encodeToByteArray(),"game1/depth1.dat" to byteArrayOf(turn.toByte()))
     private inner class FlowBridge:AndroidGameBridge {
         var files=flowFiles(1)
         override fun targetGame()=AndroidGameTarget(flowIdentity,"synthetic",896,"b".repeat(64),"c".repeat(64))
-        override fun exportTo(emptyDestination:Path) { files.forEach {(name,bytes)->emptyDestination.resolve(name).also {it.parent.createDirectories();it.writeBytes(bytes)}} }
-        override fun readSnapshot()=AndroidSaveObservation(targetGame(),files.mapValues {AndroidSaveFile(hash(it.value),it.value.size.toLong(),1700000000000)},files.filterKeys {it.endsWith("/game.dat")})
+        override fun supportsWholeSaveTree()=true
+        override fun exportArchive()=WholeSaveTree.encode(files)
+        override fun exportTo(emptyDestination:Path)=error("Whole-tree export must use the verified archive")
         override fun restoreFrom(preparedDirectory:Path,expectedCurrentFiles:Map<String,String>)=error("No game restore allowed")
     }
     private class FlowStore:SimpleSaveStore {
@@ -139,7 +140,7 @@ class SharedBranchChoiceDialogRenderTest {
             val e=requireNotNull(store.tip);assertEquals(b,store.nodes.getValue(e).parentId)
             assertTrue(c in store.nodes && c in store.objects)
             assertEquals(listOf("zip","metadata","latest"),store.writes.drop(before))
-            assertEquals(localBridge.files.mapValues {hash(it.value)},AndroidArchiveSnapshot.read(store.objects.getValue(e),AndroidGameAdapter(flowIdentity)).files)
+            assertEquals(WholeSaveTree.hashes(localBridge.files),WholeSaveTree.hashes(WholeSaveTree.decode(store.objects.getValue(e))))
             val final=AndroidSyncFacade(localRoot,flowConnection,localBridge,flowIdentity,null,suppliedSimpleStore=store).inspectHome()
             assertEquals("IDENTICAL",final.kind);assertFalse(final.isRetryablePending)
         } finally {scene.close()}

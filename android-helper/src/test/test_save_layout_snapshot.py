@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Production SafeSaveTree scan with real temporary files and host-only Android OS adapters.
 
-This proves scanner/filter/hash behavior, not Android Binder, SELinux or descriptor races.
+This proves generic scanner/hash behavior, not Android Binder, SELinux or descriptor races.
 """
 from pathlib import Path
 import subprocess
@@ -11,7 +11,7 @@ from test_android_api_compat import write_java, PRODUCTION, JAVA
 
 
 class SaveLayoutSnapshotTests(unittest.TestCase):
-    def test_known_non_save_files_do_not_enter_snapshot_or_hash(self):
+    def test_opaque_tree_including_empty_directories_is_captured(self):
         with tempfile.TemporaryDirectory(prefix='pdsync-save-layout-snapshot-') as temporary:
             root = Path(temporary)
             fixtures = {
@@ -79,53 +79,41 @@ class SaveLayoutSnapshotTests(unittest.TestCase):
                         public static void main(String[] args) throws Exception {
                             Path base=Path.of(args[0]), root=Files.createDirectory(base.resolve("files"));
                             Path slot=Files.createDirectory(root.resolve("game1"));
-                            Files.writeString(slot.resolve("game.dat"),"unchanged-game-progress");
-                            Files.writeString(root.resolve("rankings.dat"),"unchanged-rankings");
+                            Files.writeString(slot.resolve("arbitrary.dat"),"opaque-game-content");
+                            Files.writeString(root.resolve("settings.dat"),"settings");
+                            Path empty=Files.createDirectory(root.resolve("空 empty"));
+                            Files.writeString(root.resolve("keybinds.dat"),"opaque");
                             SafeSaveTree tree=new SafeSaveTree(root.toFile(),new GameGuard());
                             SafeSaveTree.State before=tree.scan(null,true);
+                            check(before.inventory.hashes.size()==5 && before.inventory.hashes.containsKey("game1/") && before.inventory.hashes.containsKey("空 empty/"),"all files and empty dirs included");
+                            check(before.inventory.hashes.get("空 empty/").equals(SaveArchive.sha256(new byte[0])),"directory digest is SHA256(empty)");
                             String fingerprint=before.inventory.fingerprint();
-                            String[] nonSaves={"profileInstalled","profileinstaller_profileWrittenFor_lastUpdateTime.dat","keybinds.dat"};
-                            for(String name:nonSaves) Files.writeString(root.resolve(name),"private-non-save-value");
-                            SafeSaveTree.State added=tree.scan(null,true);
-                            check(fingerprint.equals(added.inventory.fingerprint()),"adding known non-save files leaves save fingerprint unchanged");
-                            check(before.inventory.hashes.equals(added.inventory.hashes),"same save file hashes");
-                            check(added.content.excludedEntries==3 && added.content.transferable(),"all known regular non-save files excluded");
-                            for(String name:nonSaves) Files.writeString(root.resolve(name),"changed-private-preference-or-runtime-marker");
+                            Files.writeString(root.resolve("settings.dat"),"changed settings");
                             Path copy=Files.createDirectory(base.resolve("copy"));
                             SafeSaveTree.State changed=tree.scan(copy.toFile(),true);
-                            check(fingerprint.equals(changed.inventory.fingerprint()),"non-save content changes do not alter fingerprint");
-                            check(added.same(changed),"non-save content changes do not alter save stability metadata");
-                            check(Files.readString(copy.resolve("game1/game.dat")).equals("unchanged-game-progress"),"actual save is copied unchanged");
-                            for(String name:nonSaves) {
-                                check(!android.system.Os.opened.contains(name),"scanner never opens non-save content: "+name);
-                                check(!Files.exists(copy.resolve(name)),"non-save file not copied: "+name);
-                                Files.delete(root.resolve(name)); Files.createDirectory(root.resolve(name));
-                                try { tree.scan(null,true); throw new AssertionError("directory accepted: "+name); }
-                                catch(BridgeFailure denied) { check("UNRECOGNIZED_SAVE_LAYOUT".equals(denied.code),"directory still blocks transfer"); }
-                                Files.delete(root.resolve(name)); Files.createSymbolicLink(root.resolve(name),slot.resolve("game.dat"));
-                                try { tree.scan(null,true); throw new AssertionError("symlink accepted: "+name); }
-                                catch(BridgeFailure denied) { check("UNRECOGNIZED_SAVE_LAYOUT".equals(denied.code),"symlink still blocks transfer"); }
-                                Files.delete(root.resolve(name)); Files.writeString(root.resolve(name),"restored non-save file");
-                            }
-                            for(String name:List.of(".spdtmp","unrecognized.dat","keybinds.dat.extra","Profileinstaller_profileWrittenFor_lastUpdateTime.dat")) {
-                                Files.writeString(root.resolve(name),"unknown");
-                                try { tree.scan(null,true); throw new AssertionError("unknown file accepted: "+name); }
-                                catch(BridgeFailure denied) { check("UNRECOGNIZED_SAVE_LAYOUT".equals(denied.code),"unknown file still blocks transfer"); }
+                            check(!fingerprint.equals(changed.inventory.fingerprint()),"settings changes affect full tree fingerprint");
+                            check(!before.same(changed),"changed file affects stable state");
+                            check(Files.readString(copy.resolve("settings.dat")).equals("changed settings"),"ordinary settings copied");
+                            check(Files.isDirectory(copy.resolve("空 empty")),"empty directory copied");
+                            check(Files.readString(copy.resolve("game1/arbitrary.dat")).equals("opaque-game-content"),"no game shape assumptions");
+                            for(String name:List.of(".spdtmp","unrecognized.dat","profileInstalled")) {
+                                Files.writeString(root.resolve(name),"ordinary");
+                                check(tree.scan(null,true).inventory.hashes.containsKey(name),"opaque file included: "+name);
                                 Files.delete(root.resolve(name));
                             }
-                            Files.writeString(slot.resolve("depth1.dat"),"level bytes retained only as hash");
-                            Files.setLastModifiedTime(slot.resolve("game.dat"),java.nio.file.attribute.FileTime.fromMillis(1234567890123L));
-                            android.system.Os.opened.clear();
-                            SaveArchive.Observation observation=tree.observe();
-                            check(observation.inventory.hashes.size()==3 && android.system.Os.opened.size()==3,"single observation opens each allowed source exactly once");
-                            check(observation.payloads.size()==2 && !observation.payloads.containsKey("game1/depth1.dat"),"level bytes excluded from observation transport");
-                            check(observation.modifiedMillis.get("game1/game.dat")==1234567890123L,"actual source millisecond timestamp retained");
-                            check(new String(observation.payloads.get("game1/game.dat"),java.nio.charset.StandardCharsets.UTF_8).equals("unchanged-game-progress"),"summary receives real captured bytes");
+                            Path link=Files.createSymbolicLink(root.resolve("link"),slot.resolve("arbitrary.dat"));
+                            try { tree.scan(null,true); throw new AssertionError("symlink accepted"); }
+                            catch(BridgeFailure denied) { check("UNSAFE_SAVE_PATH".equals(denied.code),"symlink blocks capture"); }
+                            Files.delete(link);
+                            Files.writeString(root.resolve("é"),"a"); Files.writeString(root.resolve("e\u0301"),"b");
+                            try { tree.scan(null,true); throw new AssertionError("Unicode alias accepted"); }
+                            catch(BridgeFailure denied) { check("UNSAFE_SAVE_PATH".equals(denied.code),"canonical Unicode alias rejected"); }
+                            Files.delete(root.resolve("é")); Files.delete(root.resolve("e\u0301"));
                             Path legacyBackup=Files.writeString(base.resolve("legacy.zip"),"existing backup");
                             SafeSaveTree.deleteEntry(slot.toFile(),root.toFile(),()->{});
                             check(!Files.exists(slot),"old slot removed directly without rollback copy");
                             check(Files.readString(legacyBackup).equals("existing backup"),"existing backup untouched");
-                            check(Files.exists(root.resolve("keybinds.dat")),"non-save data untouched by replacement");
+                            check(Files.exists(root.resolve("keybinds.dat")),"other file untouched by direct entry deletion");
                             Path outside=Files.writeString(base.resolve("outside"),"do not touch");
                             Path linked=Files.createSymbolicLink(root.resolve("game2"),outside);
                             try { SafeSaveTree.deleteEntry(linked.toFile(),root.toFile(),()->{}); throw new AssertionError("linked target accepted"); }

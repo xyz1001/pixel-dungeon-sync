@@ -113,34 +113,40 @@ public final class SaveArchive {
     private SaveArchive() {
     }
 
+    /** Portable alias identity only; names and content IDs retain their original spelling. */
+    public static String aliasKey(String name) {
+        return java.text.Normalizer.normalize(name.toLowerCase(Locale.ROOT), java.text.Normalizer.Form.NFC);
+    }
+
     public static boolean included(String str) {
-        return str.equals("rankings.dat") || str.equals("badges.dat") || str.equals("journal.dat") || str.matches("game[0-9]+(/.*)?");
+        return safeName(str);
     }
 
     public static boolean safeName(String str) {
-        if (str == null || str.isEmpty() || str.length() > 1024 || !included(str)) {
+        if (str == null || str.isEmpty() || str.length() > 1024) {
             return false;
         }
-        String[] strArrSplit = str.split("/", -1);
+        String path = str.endsWith("/") ? str.substring(0, str.length()-1) : str;
+        if (path.isEmpty()) return false;
+        String[] strArrSplit = path.split("/", -1);
         if (strArrSplit.length > 16) {
             return false;
         }
         for (String str2 : strArrSplit) {
-            if (str2.length() > 255 || !str2.matches("[A-Za-z0-9_.-]+") || str2.equals(".") || str2.equals("..") || str2.endsWith(".") || str2.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?")) {
+            if (str2.isEmpty() || str2.getBytes(StandardCharsets.UTF_8).length > 255 || str2.equals(".") || str2.equals("..") || str2.endsWith(".") || str2.endsWith(" ") || str2.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?")) {
                 return false;
+            }
+            for (int i = 0; i < str2.length();) {
+                int c = str2.codePointAt(i);
+                if (Character.isISOControl(c) || Character.getType(c) == Character.SURROGATE || "\\:<>\"|?*".indexOf(c) >= 0) return false;
+                i += Character.charCount(c);
             }
         }
         return true;
     }
 
     public static void requireCompleteRuns(Set<String> set) throws IOException {
-        for (String str : set) {
-            if (str.startsWith("game")) {
-                if (!set.contains(str.split("/", 2)[0] + "/game.dat")) {
-                    throw new IOException("Incomplete run in save set");
-                }
-            }
-        }
+        // Whole-tree snapshots do not impose game-specific save-slot conventions.
     }
 
     public static String sha256(byte[] bArr) {
@@ -164,14 +170,32 @@ public final class SaveArchive {
     }
 
     public static String fingerprint(Map<String, String> map) throws IOException {
+        if (map == null || map.size() > MAX_ENTRIES) throw new IOException("Invalid content manifest");
         ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
         DataOutputStream dataOutputStream = new DataOutputStream(byteArrayOutputStream);
-        dataOutputStream.write("PDSYNC-CONTENT-V1".getBytes(StandardCharsets.UTF_8));
+        dataOutputStream.write("PDSYNC-FULL-TREE-V1".getBytes(StandardCharsets.UTF_8));
         dataOutputStream.writeInt(map.size());
-        for (Map.Entry<String, String> entry : new TreeMap<String, String>(map).entrySet()) {
-            if (!safeName((String) entry.getKey()) || !((String) entry.getValue()).matches("[0-9a-f]{64}")) {
+        for (String name : map.keySet())
+            if (!safeName(name)) throw new IOException("Invalid content manifest");
+        java.util.List<Map.Entry<String,String>> ordered = new java.util.ArrayList<>(map.entrySet());
+        ordered.sort((a,b) -> {
+            byte[] x=a.getKey().getBytes(StandardCharsets.UTF_8), y=b.getKey().getBytes(StandardCharsets.UTF_8);
+            for (int i=0;i<Math.min(x.length,y.length);i++) {
+                int d=(x[i]&255)-(y[i]&255); if (d!=0) return d;
+            }
+            return x.length-y.length;
+        });
+        Set<String> folded = new HashSet<>(); int files = 0;
+        for (Map.Entry<String, String> entry : ordered) {
+            String name = entry.getKey();
+            String base = name != null && name.endsWith("/") ? name.substring(0, name.length()-1) : name;
+            if (!safeName(name) || entry.getValue() == null || !entry.getValue().matches("[0-9a-f]{64}")
+                    || !folded.add(aliasKey(base))
+                    || (name.endsWith("/") ? !entry.getValue().equals(sha256(new byte[0])) : ++files > MAX_FILES)) {
                 throw new IOException("Invalid content manifest");
             }
+            for (int slash=base.lastIndexOf('/'); slash>=0; slash=base.lastIndexOf('/',slash-1))
+                if (!map.containsKey(base.substring(0,slash)+"/")) throw new IOException("Missing manifest directory");
             byte[] bytes = ((String) entry.getKey()).getBytes(StandardCharsets.UTF_8);
             dataOutputStream.writeInt(bytes.length);
             dataOutputStream.write(bytes);
@@ -247,19 +271,28 @@ public final class SaveArchive {
     private static Inventory readZip(File archive, File root) throws IOException {
         TreeMap<String, String> hashes = new TreeMap<>();
         Set<String> names = new HashSet<>();
-        long total = 0;
+        long total = 0; int fileCount = 0;
         try (ZipFile zip = new ZipFile(archive)) {
             Enumeration<? extends ZipEntry> entries = zip.entries();
             byte[] buffer = new byte[32768];
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
                 String name = entry.getName();
-                if (entry.isDirectory() || !safeName(name) || !names.add(name.toLowerCase(Locale.ROOT)) || hashes.size() >= MAX_FILES)
+                String base = entry.isDirectory() ? name.substring(0, name.length()-1) : name;
+                if (!safeName(name) || !names.add(aliasKey(base)) || hashes.size() >= MAX_ENTRIES
+                        || (!entry.isDirectory() && ++fileCount > MAX_FILES))
                     throw new ZipException("Unsafe, duplicate, or excessive ZIP entry");
                 if (entry.getSize() < 0 || entry.getSize() > MAX_BYTES - total || entry.getCrc() < 0
                         || (entry.getMethod() != ZipEntry.STORED && entry.getMethod() != ZipEntry.DEFLATED))
                     throw new ZipException("Invalid ZIP entry size, checksum, or method");
                 File target = root == null ? null : new File(root, name);
+                if (entry.isDirectory()) {
+                    if (entry.getSize() != 0 || entry.getCrc() != 0) throw new ZipException("Nonempty directory entry");
+                    try (InputStream in = zip.getInputStream(entry)) { if (in.read() != -1) throw new ZipException("Nonempty directory entry"); }
+                    if (target != null) ensureParents(root, target);
+                    hashes.put(name, sha256(new byte[0]));
+                    continue;
+                }
                 if (target != null) ensureParents(root, target.getParentFile());
                 MessageDigest hash = digest(); CRC32 crc = new CRC32(); long count = 0;
                 try (InputStream input = zip.getInputStream(entry);
@@ -277,6 +310,14 @@ public final class SaveArchive {
                     if (entry.getLastModifiedTime() != null) Files.setLastModifiedTime(target.toPath(), entry.getLastModifiedTime());
                 }
                 hashes.put(name, hex(hash.digest()));
+            }
+        }
+        for (String name : hashes.keySet()) {
+            String path = name.endsWith("/") ? name.substring(0, name.length()-1) : name;
+            int slash = path.lastIndexOf('/');
+            while (slash >= 0) {
+                if (!hashes.containsKey(path.substring(0, slash) + "/")) throw new ZipException("Missing directory entry");
+                slash = path.lastIndexOf('/', slash-1);
             }
         }
         requireCompleteRuns(hashes.keySet());
@@ -324,7 +365,7 @@ public final class SaveArchive {
     
     
     public static void write(File root, Inventory inventory, OutputStream output) throws IOException {
-        if (inventory.hashes.size() > MAX_FILES || inventory.bytes < 0 || inventory.bytes > MAX_BYTES) throw new IOException("Invalid save inventory");
+        if (inventory.hashes.size() > MAX_ENTRIES || inventory.bytes < 0 || inventory.bytes > MAX_BYTES) throw new IOException("Invalid save inventory");
         if (inventory.hashes.isEmpty()) {
             // Android 8 rejects a ZipOutputStream with no entries. Preserve stream ownership,
             // byte limits and inventory validation while emitting the canonical empty EOCD.
@@ -344,6 +385,10 @@ public final class SaveArchive {
                 ZipEntry entry = new ZipEntry(item.getKey());
                 entry.setLastModifiedTime(Files.getLastModifiedTime(file.toPath(), LinkOption.NOFOLLOW_LINKS));
                 zip.putNextEntry(entry); MessageDigest hash = digest();
+                if (item.getKey().endsWith("/")) {
+                    if (!Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS) || !hex(hash.digest()).equals(item.getValue())) throw new IOException("Staging directory changed");
+                    zip.closeEntry(); continue;
+                }
                 try (InputStream input = Files.newInputStream(file.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
                     int n;
                     while ((n = input.read(buffer)) != -1) {

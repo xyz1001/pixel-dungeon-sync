@@ -13,12 +13,12 @@ import io.github.xyz1001.pdsync.android.BridgeDiagnostics;
 import io.github.xyz1001.pdsync.android.BridgeTransport;
 import io.github.xyz1001.pdsync.android.prepare.GamePreparationService;
 import java.io.File;
+import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Map;
-import pdsync.DirectoryMetadataKt;
 import pdsync.DiagnosticPhase;
 import pdsync.DiagnosticCapabilities;
 import pdsync.DiagnosticCapability;
@@ -343,6 +343,7 @@ public final class BridgeClient implements GameAccessBackend {
     @Override
     public String inspectReady() {
         try {
+            if (!supportsWholeSaveTree()) throw upgradeRequired(null);
             Bundle bundleCall = call("inspect", null);
             if (!legacyUnbound() && (!bundleCall.containsKey("firstLaunchNeeded") || !bundleCall.containsKey("transferReady"))) {
                 throw new Failure(BridgeDiagnostics.Stage.PROTOCOL_REPLY, "READINESS_FIELDS_MISSING", AndroidMessages.BRIDGE_CLIENT_22.text(), null);
@@ -424,6 +425,7 @@ public final class BridgeClient implements GameAccessBackend {
     public void exportTo(Path path) {
         DiagnosticTiming.Scope timing = DiagnosticTiming.start(DiagnosticPhase.BRIDGE_SAVE_EXPORT);
         try {
+            if (!supportsWholeSaveTree()) throw upgradeRequired(null);
             targetGame();
             Bundle reply=call("export",null);
             ParcelFileDescriptor descriptor=AndroidCompat.descriptor(reply,"archive");
@@ -432,13 +434,70 @@ public final class BridgeClient implements GameAccessBackend {
             try(InputStream input=new ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
                 inventory=SaveArchiveCodec.readExportArchive(input,path);
             }
-            if(!DirectoryMetadataKt.contentSha256(inventory.hashes).equals(reply.getString("fingerprint"))
+            if(!pdsync.WholeSaveTree.INSTANCE.contentId(inventory.hashes).equals(reply.getString("fingerprint"))
                     || inventory.hashes.size()!=reply.getInt("fileCount",-1) || inventory.bytes!=reply.getLong("byteCount",-1L))
                 throw new Failure(AndroidMessages.BRIDGE_CLIENT_32.text());
         } catch(Failure error) { timing.failed(error); throw error; }
         catch(Exception error) { timing.failed(error); throw new Failure(BridgeDiagnostics.Stage.EXPORT,"EXPORT_FAILED",AndroidMessages.BRIDGE_CLIENT_33.text(),error); }
         catch(Error error) { timing.failed(error); throw error; }
         finally { timing.close(); }
+    }
+
+    @Override
+    public boolean supportsWholeSaveTree() {
+        try {
+            if (!embedded()) return false;
+            Bundle reply=call("authenticate", null);
+            try {
+                return wholeSaveTreeCompatible(reply);
+            } finally { closeReply(reply); }
+        } catch (Failure failure) {
+            if ("UNKNOWN_METHOD".equals(failure.code) || "UNSUPPORTED_METHOD".equals(failure.code)
+                    || failure.getCause() instanceof IllegalArgumentException) return false;
+            throw failure;
+        } catch (Exception failure) { throw upgradeRequired(failure); }
+    }
+
+    private static boolean wholeSaveTreeCompatible(Bundle reply) {
+        return Integer.valueOf(1).equals(reply.get("accessProtocolVersion"))
+                && Boolean.TRUE.equals(reply.get("metadataOnly"))
+                && !reply.containsKey("archive") && !reply.containsKey("snapshot")
+                && (Boolean.TRUE.equals(reply.get("accessAuthenticated")) || Boolean.TRUE.equals(reply.get("authenticated")))
+                && Boolean.TRUE.equals(reply.get("wholeSaveTree"))
+                && Integer.valueOf(1).equals(reply.get("restoreResultVersion"))
+                && reply.get("restoreWithoutBackupVersion") instanceof Integer
+                && ((Integer) reply.get("restoreWithoutBackupVersion")) >= 1;
+    }
+
+    @Override
+    public byte[] exportArchive() {
+        try {
+            if (!supportsWholeSaveTree()) throw upgradeRequired(null);
+            AndroidGameTarget target=targetGame();
+            Bundle reply=call("export",null);
+            try {
+                ParcelFileDescriptor descriptor=AndroidCompat.descriptor(reply,"archive");
+                if (descriptor==null) throw new IOException("Missing export archive");
+                reply.remove("archive");
+                ByteArrayOutputStream output=new ByteArrayOutputStream();
+                try (InputStream input=new ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
+                    byte[] buffer=new byte[8192]; int n;
+                    while ((n=input.read(buffer))!=-1) {
+                        if ((long)output.size()+n>MAX_BYTES) throw new IOException("Export archive too large");
+                        output.write(buffer,0,n);
+                    }
+                }
+                byte[] archive=output.toByteArray();
+                Map<String,byte[]> entries=pdsync.WholeSaveTree.INSTANCE.decode(archive);
+                Map<String,String> hashes=pdsync.WholeSaveTree.INSTANCE.hashes(entries);
+                long bytes=0; for(byte[] value:entries.values()) bytes+=value.length;
+                if (!pdsync.WholeSaveTree.INSTANCE.contentId(hashes).equals(reply.getString("fingerprint"))
+                        || hashes.size()!=reply.getInt("fileCount",-1) || bytes!=reply.getLong("byteCount",-1L)
+                        || !target.equals(targetGame())) throw new IOException("Export receipt mismatch");
+                return archive;
+            } finally { closeReply(reply); }
+        } catch (Failure failure) { throw failure; }
+        catch (Exception failure) { throw new Failure(BridgeDiagnostics.Stage.EXPORT,"EXPORT_FAILED",AndroidMessages.BRIDGE_CLIENT_33.text(),failure); }
     }
 
     @Override
@@ -477,13 +536,13 @@ public final class BridgeClient implements GameAccessBackend {
         File archive = null;
         try {
             if (homeIdentity != null) homeIdentity.requireNoReadScope();
-            if (!supportsCapability(DiagnosticCapability.RESTORE_RESULT)) throw upgradeRequired(null);
+            if (!supportsWholeSaveTree()) throw upgradeRequired(null);
             AndroidGameTarget target = targetGame();
             Map<String,String> desired = new java.util.TreeMap<>(snapshot.getManifest().getFiles());
-            if (desired.size() > MAX_FILES) throw new IOException("Restore inventory exceeds the file limit");
-            for (String name : desired.keySet()) SaveArchiveCodec.validateName(name);
-            String desiredFingerprint = DirectoryMetadataKt.contentSha256(desired);
-            String expected = DirectoryMetadataKt.contentSha256(expectedCurrentFiles);
+            pdsync.WholeSaveTree.INSTANCE.validateHashes(desired);
+            pdsync.WholeSaveTree.INSTANCE.validateHashes(expectedCurrentFiles);
+            String desiredFingerprint = pdsync.WholeSaveTree.INSTANCE.contentId(desired);
+            String expected = pdsync.WholeSaveTree.INSTANCE.contentId(expectedCurrentFiles);
             byte[] bytes = snapshot.getZip();
             if (bytes.length < 22 || bytes.length > MAX_BYTES)
                 throw new IOException("Restore archive exceeds the transfer limit");
@@ -505,7 +564,7 @@ public final class BridgeClient implements GameAccessBackend {
                     if (!target.equals(after))
                         throw new Failure(BridgeDiagnostics.Stage.TARGET_IDENTITY, "TARGET_IDENTITY_FAILED",
                                 AndroidMessages.BRIDGE_CLIENT_30.text(), null);
-                    return new AndroidRestoreReceipt(after, desired, actualBytes);
+                    return new AndroidRestoreReceipt(after, desired, actualBytes, true);
                 } finally { closeReply(reply); }
             }
         } catch (Failure error) { throw error; }
@@ -573,9 +632,9 @@ public final class BridgeClient implements GameAccessBackend {
         File archive=null;
         try {
             if (homeIdentity != null) homeIdentity.requireNoReadScope();
-            if (!supportsCapability(DiagnosticCapability.RESTORE_RESULT)) throw upgradeRequired(null);
+            if (!supportsWholeSaveTree()) throw upgradeRequired(null);
             targetGame();
-            String expected=DirectoryMetadataKt.contentSha256(expectedHashes);
+            String expected=pdsync.WholeSaveTree.INSTANCE.contentId(expectedHashes);
             archive=File.createTempFile("restore-",".zip",context.getNoBackupFilesDir());
             SaveArchiveCodec.writeRestoreArchive(path,archive);
             try(ParcelFileDescriptor descriptor=ParcelFileDescriptor.open(archive,ParcelFileDescriptor.MODE_READ_ONLY)) {

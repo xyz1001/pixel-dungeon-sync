@@ -127,8 +127,9 @@ public final class FakeMutationOs implements MutationOs {
             java.util.zip.ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String path = entry.getName();
-                if (entry.isDirectory() || !SaveArchive.safeName(path) || !folded.add(path.toLowerCase(java.util.Locale.ROOT))
-                        || hashes.size() >= SaveArchive.MAX_FILES || (entry.getMethod() != java.util.zip.ZipEntry.STORED
+                String canonical = entry.isDirectory() ? path.substring(0, path.length() - 1) : path;
+                if (!SaveArchive.safeName(path) || !folded.add(canonical.toLowerCase(java.util.Locale.ROOT))
+                        || hashes.size() >= SaveArchive.MAX_ENTRIES || (entry.getMethod() != java.util.zip.ZipEntry.STORED
                         && entry.getMethod() != java.util.zip.ZipEntry.DEFLATED)) throw new Failure(Error.IO);
                 java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
                 java.util.zip.CRC32 crc = new java.util.zip.CRC32(); int count;
@@ -138,7 +139,8 @@ public final class FakeMutationOs implements MutationOs {
                 }
                 zip.closeEntry();
                 if (entry.getSize() != bytes.size() || entry.getCrc() != crc.getValue()) throw new Failure(Error.IO);
-                String[] parts = path.split("/"); Node directory = target;
+                if (entry.isDirectory() && bytes.size() != 0) throw new Failure(Error.IO);
+                String[] parts = canonical.split("/"); Node directory = target;
                 for (int i = 0; i < parts.length - 1; i++) {
                     Node next = directory.children.get(parts[i]);
                     if (next == null) {
@@ -151,13 +153,16 @@ public final class FakeMutationOs implements MutationOs {
                 }
                 String leaf = parts[parts.length - 1]; exclusive(directory, leaf);
                 if (++entries > SaveArchive.MAX_ENTRIES) throw new Failure(Error.IO);
+                if (entry.isDirectory()) {
+                    Node created = dir(directory, leaf, 0700, 0, 0); created.device = target.device;
+                    mutation("mkdir", directory, leaf); hashes.put(path, SaveArchive.sha256(new byte[0])); continue;
+                }
                 Node file = fresh(Stat.REGULAR | 0600, 0, 0); file.device = target.device; file.bytes = bytes.toByteArray();
                 if (entry.getTime() >= 0) file.mtime = entry.getTime() / 1000;
                 directory.children.put(leaf, file); mutation("create", directory, leaf);
                 hashes.put(path, SaveArchive.sha256(file.bytes));
             }
         }
-        SaveArchive.requireCompleteRuns(hashes.keySet());
         return new SaveArchive.Inventory(hashes, total);
     }
     @Override public void mkdirExclusive(Handle parent, String name, int mode) throws IOException {

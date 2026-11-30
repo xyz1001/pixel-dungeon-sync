@@ -15,6 +15,7 @@ public interface GameAccessBackend extends AndroidGameBridge {
     }
 
     @Override default byte[] exportArchive() { return null; }
+    @Override default boolean supportsWholeSaveTree() { return false; }
 
     Mode mode();
     Capabilities capabilities();

@@ -64,7 +64,7 @@ class AndroidSyncFacade internal constructor(
  private val simpleTransport by lazy {AppendOnlyWebDav(validatedConnection.endpoint,adapter.id,config.profile,connection.username,connection.password,beforeRequest=beforeRequest)}
  private val simpleStore by lazy {suppliedSimpleStore ?: simpleTransport.simpleStore()}
   private val simpleDeviceMetadata by lazy {DeviceMetadata(base,hostname=deviceLabel)}
-  private val simpleSync by lazy {SimpleSaveSync(simpleStore,workspace.resolve("baseline-hash"),simpleDeviceMetadata::operation)}
+   private val simpleSync by lazy {SimpleSaveSync(simpleStore,workspace.resolve("whole-tree-baseline-hash"),simpleDeviceMetadata::operation)}
   internal data class SimpleObservation(val files:Map<String,String>,val latest:String?,val nodes:List<SaveNode>,val summary:SaveSummary?,val localModifiedAt:String?)
  private val session by lazy { AppendProfileSession(config,state,adapter,versions) { "Android" } }
  private val mirrorStopped:()->Boolean={verifiedTarget();true}
@@ -85,7 +85,7 @@ class AndroidSyncFacade internal constructor(
   /** Closed, non-identifying reason for diagnostic adapters; never expose the comparison payload. */
   fun diagnosticBlockReason():String? = blockReason?.name
   val isObjectVerified get()=simpleObservation!=null || comparison?.graph!=null && comparison.verification==RemoteVerification.OBJECTS_VERIFIED
-  val canAutoUpload get()=isObjectVerified && !needsRestoreRecovery && comparison?.let(AutomaticUploadEligibility::allows)==true
+   val canAutoUpload get()=isObjectVerified && !needsRestoreRecovery && if(simpleObservation!=null) kind in setOf("LOCAL_ONLY","IDENTICAL","BOTH_EMPTY","DIFFERENT") else comparison?.let(AutomaticUploadEligibility::allows)==true
   val canCompleteWithoutTransfer get()=if(simpleObservation!=null)kind in setOf("IDENTICAL","BOTH_EMPTY") else isObjectVerified && !needsRestoreRecovery && comparison?.let { it.kind==OnboardingKind.BOTH_EMPTY || it.kind==OnboardingKind.IDENTICAL && it.baselineLineage==OnboardingLineage.SAME_TIP }==true
   val canKeepLocalProgress get()=if(simpleObservation!=null)kind=="DIFFERENT" else isObjectVerified && !needsRestoreRecovery && comparison?.let(::keepsLocalProgress)==true
  }
@@ -105,8 +105,9 @@ class AndroidSyncFacade internal constructor(
   ConnectionStatus(true,CoreMessages.ANDROID_CONNECTION_VERIFIED.text())
  }
  /** Freeze only already-known identities before Android starts the selected game. */
- fun beginControlledSession():String=locked {
-  requireNoRecovery();controlledSessions.cancel(base)
+  fun beginControlledSession():String=locked {
+   if(simpleEnabled) return@locked UUID.randomUUID().toString()
+   requireNoRecovery();controlledSessions.cancel(base)
   refreshMirror()
   val snapshot=capture(mirror);val sidecar=(DirectoryMetadataStore(mirror).read() as? SidecarRead.Valid)?.value
   val runs=sidecar?.runs?.filterValues {it.runUUID!=null}.orEmpty()
@@ -197,21 +198,21 @@ class AndroidSyncFacade internal constructor(
  private fun simpleNodes(latest:String?,known:List<SaveNode> = emptyList()):List<SaveNode> =
   SimpleSaveProtocol.history(simpleStore,latest,known)
   private fun simpleInspection(files:Map<String,String>,latest:String?,nodes:List<SaveNode>,summary:SaveSummary?=null,localModifiedAt:String?=null):Inspection {
-  val id=files.takeIf {it.isNotEmpty()}?.let(::contentSha256);val baseline=simpleSync.baseline()
-  val kind=SimpleSaveProtocol.kind(files,baseline,latest)
+   val baseline=simpleSync.baseline()
+   val fullId=WholeSaveTree.contentId(files)
+   val id=fullId.takeIf {files.isNotEmpty() || it==latest || it==baseline}
+   val kind=SimpleSaveProtocol.kind(files,baseline,latest,fullTree=true)
   val message=when(kind){"IDENTICAL"->CoreMessages.ANDROID_LOCAL_AND_CLOUD_SAVE_BYTES_MATCH.text();"BOTH_EMPTY"->CoreMessages.ANDROID_NO_LOCAL_OR_CLOUD_SAVES_WERE_FOUND.text();"LOCAL_ONLY"->CoreMessages.ANDROID_ONLY_THIS_DEVICE_HAS_SAVES_UPLOAD_PRESERVES_THEM_IN_THE_CLOUD.text();else->CoreMessages.ANDROID_LOCAL_AND_CLOUD_SAVES_DIFFER_REVIEW_VERSIONS_BEFORE_RESTORING_OR_MERGING.text()}
    val history=SyncHistory(CommitGraph(emptyMap(),emptyMap()),baseline,files,simpleCurrentName.takeIf {simpleCurrentNameHash==id}.orEmpty(),summary,nodes.associate {it.hashId to it.name},simple=SimpleHistory(nodes,latest,id,localModifiedAt,simpleDeviceMetadata.currentDevice()))
   val remote=nodes.filter {it.hashId==latest}.map {Version(it.hashId,it.hashId,it.name,"",0,null,null,true,CoreMessages.CLOUD_HISTORY.text())}
-   return Inspection(owner,null,kind,message,files.size,remote,false,latest!=null,false,history=history,simpleObservation=SimpleObservation(files,latest,nodes,summary,localModifiedAt))
+   return Inspection(owner,null,kind,message,files.keys.count {!it.endsWith('/')},remote,false,latest!=null && nodes.any {it.hashId==latest && it.fullTree},false,history=history,simpleObservation=SimpleObservation(files,latest,nodes,summary,localModifiedAt))
  }
  private fun inspectSimple():Inspection {
   requireNoRecovery();val own=uploadTarget.get()==null;if(own)uploadTarget.set(verifiedTarget())
   try {
-   val observation=bridge.readSnapshot()
-   val files=observation?.files ?: freshVerifiedExport {it.snapshot.manifest.files}
-    val modified=observation?.inventory?.values?.maxOfOrNull {it.modifiedMillis}?.let {runCatching {java.time.Instant.ofEpochMilli(it).toString()}.getOrNull()}
-    val summary=observation?.let {SaveSummary.fromObservation(it.inventory.keys,it.summaryEntries) {name->it.inventory.getValue(name).modifiedMillis}}
-    val latest=simpleStore.latest();return simpleInspection(files,latest,latest?.let {listOf(requireNotNull(simpleStore.node(it)))} ?: emptyList(),summary,modified)
+    val entries=wholeExport()
+    val files=WholeSaveTree.hashes(entries)
+    val latest=simpleStore.latest();return simpleInspection(files,latest,latest?.let {listOf(requireNotNull(simpleStore.node(it)))} ?: emptyList())
   }finally{if(own)uploadTarget.remove()}
  }
  private fun uploadSimple(inspection:Inspection?,confirmed:String?=null):OperationResult {
@@ -221,19 +222,10 @@ class AndroidSyncFacade internal constructor(
    var files=emptyMap<String,String>();var summary:SaveSummary?=null
    val result=simpleSync.upload({beforeRequest.check()},{
     verifiedTarget()
-    val archive=DiagnosticTiming.measure(DiagnosticPhase.SAVE_EXPORT) {bridge.exportArchive()}
-    verifiedTarget()
-    val payload=if(archive!=null) DiagnosticTiming.measure(DiagnosticPhase.LOCAL_EXPORT_VERIFY) {
-     val parsed=AndroidArchiveSnapshot.read(archive,adapter)
-     val detected=versions.detectVerifiedEntries(parsed.entries)
-     summary=SaveSummary.fromArchiveEntries(parsed.entries,parsed.modified,detected)
-     SaveUpload(parsed.files,archive,"")
-    } else freshVerifiedExport {exported->
-     summary=SaveSummary.readVerified(exported.root,exported.entries)
-     SaveUpload(exported.snapshot.manifest.files,exported.snapshot.zip,"")
-    }
-    files=payload.files;require(files.isNotEmpty())
-      val name=simpleCurrentName.takeIf {simpleCurrentNameHash==contentSha256(files)}.orEmpty()
+     val entries=wholeExport()
+     val payload=SaveUpload(WholeSaveTree.hashes(entries),WholeSaveTree.encode(entries),"",fullTree=true)
+     files=payload.files
+       val name=simpleCurrentName.takeIf {simpleCurrentNameHash==WholeSaveTree.contentId(files)}.orEmpty()
     payload.copy(name=name)
    },confirmed,{if(Thread.currentThread().isInterrupted)throw InterruptedException()})
    return when(result) {
@@ -252,15 +244,21 @@ class AndroidSyncFacade internal constructor(
  }
  private fun restoreSimple(inspection:Inspection,id:String):OperationResult {
   requireNoRecovery();require(inspection.owner===owner);val observed=requireNotNull(inspection.simpleObservation)
-  require(observed.nodes.any {it.hashId==id})
+   val node=requireNotNull(observed.nodes.find {it.hashId==id})
+   require(node.fullTree) {"Legacy filtered history cannot be restored as a complete private files tree"}
   val own=uploadTarget.get()==null;if(own)uploadTarget.set(verifiedTarget())
   try {
    val zip=simpleStore.objectBytes(id)
-   val entries=SimpleSaveProtocol.restoreEntries(zip,adapter)
-   versions.detectVerifiedEntries(entries);val files=entries.mapValues {hash(it.value)}
+    val entries=WholeSaveTree.decode(zip)
+    val files=WholeSaveTree.hashes(entries)
+    require(WholeSaveTree.contentId(files)==id) {"Cloud archive content does not match its identity"}
    val snapshot=Snapshot(Manifest(game=adapter.id,profile=config.profile,version=CoreMessages.ANDROID_ANDROID_SAVE_EXPORT.text(),id=id,parent=null,sha256=hash(zip),files=files),zip)
-   val before=freshVerifiedExport {it.snapshot.manifest.files}
-   requireNotNull(bridge.restoreVerified(snapshot,before)){"Verified restore is unsupported"};simpleSync.acceptBaseline(id)
+    val before=WholeSaveTree.hashes(wholeExport())
+    require(before==observed.files) {"Local files changed since comparison"}
+    val target=verifiedTarget()
+    val receipt=requireNotNull(bridge.restoreVerified(snapshot,before)){"Verified restore is unsupported"}
+    require(receipt.target==target && verifiedTarget()==target && receipt.files==files && receipt.byteCount==entries.values.sumOf {it.size.toLong()}) {"Restore verification failed"}
+    simpleSync.acceptBaseline(id)
    val view=simpleInspection(files,observed.latest,observed.nodes)
    return OperationResult(CoreMessages.ANDROID_GAME_RESTORE_VERIFIED_ANY_FROZEN_UPLOAD_REMAINS_AVAILABLE_FOR_EXPLICIT_RETRY.text(),false,false,id,view,true)
   }finally{if(own)uploadTarget.remove()}
@@ -289,7 +287,11 @@ class AndroidSyncFacade internal constructor(
  }
 
  fun autoUpload():AutoUploadResult=locked {
-  if(simpleEnabled) {val result=uploadSimple(null);return@locked AutoUploadResult(if(result.isConflict)"SKIPPED_CONFLICT" else "UPLOADED",result.message,result.snapshotId,result.isConflict)}
+   if(simpleEnabled) {
+    val view=inspectSimple()
+    if(view.kind=="BOTH_EMPTY") return@locked AutoUploadResult("UNCHANGED",CoreMessages.ANDROID_NO_CHANGED_LOCAL_SNAPSHOT_NEEDS_UPLOADING.text(),null,false)
+    val result=uploadSimple(null);return@locked AutoUploadResult(if(result.isConflict)"SKIPPED_CONFLICT" else "UPLOADED",result.message,result.snapshotId,result.isConflict)
+   }
   if(session.hasOverwritePending())return@locked autoBlocked("SKIPPED_PENDING",SyncBlockReason.PENDING_UPLOAD,true)
   try {
    var inspection=inspectLocked()
@@ -418,7 +420,13 @@ class AndroidSyncFacade internal constructor(
  fun recoverRestore()=locked {val journal=readJournal();require(journal.ready){CoreMessages.ANDROID_RESTORE_PREPARATION_WAS_INTERRUPTED_ORIGINALS_AND_BACKUPS_ARE_RETAINED_EXPLICITLY_DISCARD.text()};require(currentFiles()==journal.expectedAfter){CoreMessages.ANDROID_THE_PREPARED_RESTORE_CHANGED_RECOVERY_IS_BLOCKED_BACKUPS_ARE_RETAINED.text()};applyPrepared(journal);OperationResult(CoreMessages.ANDROID_GAME_RESTORE_VERIFIED_ANY_FROZEN_UPLOAD_REMAINS_AVAILABLE_FOR_EXPLICIT_RETRY.text(),false,session.hasPending(),null)}
  fun discardInterruptedRestore()=locked {readJournal(false);freshExport {exported->session.archivePending();replaceMirror(exported);clearCompletedJournal()};OperationResult(CoreMessages.ANDROID_INTERRUPTED_OPERATION_ARCHIVED_CURRENT_GAME_FILES_WERE_LEFT_UNCHANGED_COMPARE_AGAIN.text(),false,false,null)}
  fun archivePending()=locked {requireNoRecovery();session.archivePending()}
- fun previewLocal()=locked {requireNoRecovery();freshExport {exported->val count=capture(exported).manifest.files.size;LocalPreview(count,runCatching {SaveSummary.read(exported)}.getOrNull(),if(count==0)CoreMessages.ANDROID_THE_SELECTED_GAME_S_SAVE_DIRECTORY_IS_EMPTY.text() else CoreMessages.ANDROID_VERIFIED_1_S_SAVE_FILES_FOR_2_S.text(count, identity.displayName))}}
+  fun previewLocal()=locked {
+   requireNoRecovery()
+   if(simpleEnabled) {
+    val count=wholeExport().keys.count {!it.endsWith('/')}
+    LocalPreview(count,null,if(count==0)CoreMessages.ANDROID_THE_SELECTED_GAME_S_SAVE_DIRECTORY_IS_EMPTY.text() else CoreMessages.ANDROID_VERIFIED_1_S_SAVE_FILES_FOR_2_S.text(count,identity.displayName))
+   } else freshExport {exported->val count=capture(exported).manifest.files.size;LocalPreview(count,runCatching {SaveSummary.read(exported)}.getOrNull(),if(count==0)CoreMessages.ANDROID_THE_SELECTED_GAME_S_SAVE_DIRECTORY_IS_EMPTY.text() else CoreMessages.ANDROID_VERIFIED_1_S_SAVE_FILES_FOR_2_S.text(count, identity.displayName))}
+  }
  /** Standalone refresh explicitly creates a new observation. Use overload for an existing UI. */
  fun historyPresentation():SyncHistory=locked {val inspection=inspectLocked(metadataOnly=true);requireNotNull(inspection.history){inspection.message}}
  fun historyPresentation(inspection:Inspection):SyncHistory=locked(mutation=false) {
@@ -433,7 +441,7 @@ class AndroidSyncFacade internal constructor(
   require(verified.isObjectVerified && verified.kind!="BLOCKED"){verified.message};verified
  }
  fun completeOnboarding(inspection:Inspection)=locked {if(simpleEnabled){require(inspection.owner===owner);return@locked Unit};val c=checked(inspection);checkActualUnchanged(c.localFiles);if(keepsLocalProgress(c))session.confirmLocalProgressReady(c,store,mirrorStopped) else session.confirmOnboardingReady(c,store,mirrorStopped)}
- fun renameCurrent(inspection:Inspection,name:String)=locked {if(simpleEnabled){require(inspection.owner===owner);val observed=requireNotNull(inspection.simpleObservation);val id=contentSha256(observed.files);val renamed=sanitizeSnapshotName(name);observed.nodes.find {it.hashId==id}?.let {simpleStore.rename(it.copy(name=renamed))};simpleCurrentName=renamed;simpleCurrentNameHash=id;return@locked Unit};checkActualUnchanged(checked(inspection).localFiles);session.renameCurrent(name,mirrorStopped)}
+  fun renameCurrent(inspection:Inspection,name:String)=locked {if(simpleEnabled){require(inspection.owner===owner);val observed=requireNotNull(inspection.simpleObservation);val id=WholeSaveTree.contentId(observed.files);val renamed=sanitizeSnapshotName(name);observed.nodes.find {it.hashId==id}?.let {simpleStore.rename(it.copy(name=renamed))};simpleCurrentName=renamed;simpleCurrentNameHash=id;return@locked Unit};checkActualUnchanged(checked(inspection).localFiles);session.renameCurrent(name,mirrorStopped)}
  fun renameHistory(snapshotId:String,name:String)=locked {if(simpleEnabled){val node=requireNotNull(simpleStore.node(snapshotId));simpleStore.rename(node.copy(name=sanitizeSnapshotName(name)));return@locked Unit};requireNoRecovery();verifiedTarget();session.renameHistory(snapshotId,name)}
 
  fun renameHistory(inspection:Inspection,snapshotId:String,name:String)=locked {if(simpleEnabled){require(inspection.owner===owner);val node=requireNotNull(inspection.simpleObservation?.nodes?.find {it.hashId==snapshotId});simpleStore.rename(node.copy(name=sanitizeSnapshotName(name)));return@locked Unit};presentationChecked(inspection);session.renameHistory(snapshotId,name,requireNotNull(inspection.history){inspection.message})}
@@ -552,7 +560,15 @@ class AndroidSyncFacade internal constructor(
   if(it.snapshot.manifest.files!=expected)throw AndroidSaveChangedException(CoreMessages.ANDROID_ACTUAL_GAME_PROGRESS_CHANGED_SINCE_COMPARISON_COMPARE_AGAIN_NO_GAME_FILES_WERE_REPLACED.text())
   AndroidRestoreReceipt(verifiedTarget(),it.snapshot.manifest.files,it.entries.values.sumOf { bytes->bytes.size.toLong() })
  }
- private fun capture(root:Path)=Snapshots.capture(root,adapter,config.profile,CoreMessages.ANDROID_ANDROID_SAVE_EXPORT.text(),null)
+  private fun capture(root:Path)=Snapshots.capture(root,adapter,config.profile,CoreMessages.ANDROID_ANDROID_SAVE_EXPORT.text(),null)
+  private fun wholeExport():Map<String,ByteArray> {
+   verifiedTarget()
+   require(bridge.supportsWholeSaveTree()) {"The installed backend must be updated to support complete private files backups"}
+   val archive=DiagnosticTiming.measure(DiagnosticPhase.SAVE_EXPORT) {bridge.exportArchive()}
+   verifiedTarget()
+   requireNotNull(archive) {"The backend did not provide a complete private files archive"}
+   return WholeSaveTree.decode(archive)
+  }
  private fun currentFiles()=Snapshots.fileHashes(mirror,adapter)
  private fun <T> freshExport(block:(Path)->T):T {val temp=Files.createTempDirectory(scratch,"export-");try {verifiedTarget();DiagnosticTiming.measure(DiagnosticPhase.SAVE_EXPORT) {bridge.exportTo(temp)};verifiedTarget();validateExport(temp);val snapshot=capture(temp);Snapshots.verify(snapshot,adapter);versions.detect(snapshot);return block(temp)}finally{deleteTree(temp)}}
  private fun validateExport(root:Path) {var count=0;Files.walk(root).use {paths->paths.forEach {p->require(++count<=16384){CoreMessages.ANDROID_BRIDGE_EXPORT_HAS_TOO_MANY_ENTRIES.text()};require(!Files.isSymbolicLink(p)){CoreMessages.ANDROID_BRIDGE_EXPORT_CONTAINS_A_SYMBOLIC_LINK.text()};if(p!=root){val name=root.relativize(p).toString().replace('\\','/');require(adapter.includes(name)&&!isDirectoryMetadata(name)){CoreMessages.ANDROID_BRIDGE_EXPORTED_AN_UNRECOGNIZED_SAVE_ENTRY.text()};require(Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)||Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS))}}}}

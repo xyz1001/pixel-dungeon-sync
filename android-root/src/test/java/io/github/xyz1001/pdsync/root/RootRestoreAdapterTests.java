@@ -68,6 +68,27 @@ public final class RootRestoreAdapterTests {
         check(Arrays.equals(os.files.children.get("rankings.dat").bytes,data("new")),"resume installs incoming data");
     }
     static void partialRemoval()throws Exception {
+        FakeMutationOs os=interruptedRemoval();
+        os.noSync=false;
+        try(RootRestoreAdapter adapter=new RootRestoreAdapter(os,binding(),GATE)){
+            check(new RootRestoreTransaction().recover(adapter,adapter.target())==Outcome.RESTORED,"partial removal resumes");
+        }
+        check(!os.files.children.containsKey("game1") && Arrays.equals(os.files.children.get("rankings.dat").bytes,data("new")),"partial recovery completed overwrite");
+        for (String change : new String[]{"add", "modify", "other"}) {
+            FakeMutationOs altered=interruptedRemoval();altered.noSync=false;
+            FakeMutationOs.Node slot=altered.files.children.get("game1");
+            if(change.equals("add"))altered.file(slot,"extra.dat","external");
+            else if(change.equals("modify"))slot.children.values().iterator().next().bytes=data("modified");
+            else altered.file(altered.files,"external.dat","external");
+            int mutations=altered.mutations;
+            try(RootRestoreAdapter adapter=new RootRestoreAdapter(altered,binding(),GATE)){
+                try{new RootRestoreTransaction().recover(adapter,adapter.target());throw new AssertionError("changed partial subtree accepted");}
+                catch(Failure expected){check(expected.code==Code.CONCURRENT_MUTATION,"changed "+change+" rejected");}
+            }
+            check(altered.mutations==mutations,"changed "+change+" causes no recovery writes");
+        }
+    }
+    static FakeMutationOs interruptedRemoval()throws Exception {
         FakeMutationOs os=fixture();
         FakeMutationOs.Node slot=os.dir(os.files,"game1",0700,10001,10001);
         os.file(slot,"game.dat","run");os.file(slot,"level.dat","level");
@@ -78,12 +99,7 @@ public final class RootRestoreAdapterTests {
         catch(Failure expected){check(expected.code==Code.RECOVERY_REQUIRED,"partial removal never claims rollback");}
         check(slot.children.size()==1,"partial subtree removal represented honestly");
         check(!os.workspace().children.get("active").children.containsKey("backup"),"partial removal creates no backup");
-        os.noSync=false;int mutations=os.mutations;
-        try(RootRestoreAdapter adapter=new RootRestoreAdapter(os,binding(),GATE)){
-            try{new RootRestoreTransaction().recover(adapter,adapter.target());throw new AssertionError("partial subtree guessed");}
-            catch(Failure expected){check(expected.code==Code.CONCURRENT_MUTATION,"partial subtree fails closed");}
-        }
-        check(os.mutations==mutations,"uncertain partial recovery makes no writes");
+        return os;
     }
     static void legacyPreparationRetained()throws Exception {
         FakeMutationOs os=fixture();os.beforeRename=()->{throw new SimulatedDeath();};

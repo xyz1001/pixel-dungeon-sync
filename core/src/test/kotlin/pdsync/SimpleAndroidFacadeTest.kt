@@ -24,14 +24,23 @@ class SimpleAndroidFacadeTest {
  private val identity=AndroidGameIdentity("com.shatteredpixel.shatteredpixeldungeon","Synthetic Shattered","a".repeat(64),AndroidSaveCapabilities(802,896))
  private val connection=AndroidConnection("https://dav.example.test/synthetic/","synthetic","test-only","hero")
  private fun files(turn:Int=1)=linkedMapOf("game1/game.dat" to """{"version":896,"init_ver":896,"turn":$turn}""".encodeToByteArray(),"game1/depth1.dat" to byteArrayOf(turn.toByte()))
- private inner class Bridge(initial:Map<String,ByteArray> = files()):AndroidGameBridge {
+  private inner class Bridge(initial:Map<String,ByteArray> = files()):AndroidGameBridge {
   var content=initial.toMutableMap();var exports=0;var restores=0;var afterExport:(()->Unit)?=null;var afterRestore:(()->Unit)?=null
    var archiveMode=false;var archiveFailure:Exception?=null;var archiveExports=0;var sentArchive:ByteArray?=null
    var observationSupported=true
-  override fun exportArchive():ByteArray? {
-   if(!archiveMode)return null
-   archiveFailure?.let {throw it}
-   archiveExports++;return Snapshots.fromFiles(content,AndroidGameAdapter(identity),"hero","fixture").zip.also {sentArchive=it}
+   override fun supportsWholeSaveTree()=true
+   fun tree():Map<String,ByteArray> {
+    val entries=linkedMapOf<String,ByteArray>()
+    content.forEach { (name,bytes) ->
+     var parent=name.substringBeforeLast('/',"")
+     while(parent.isNotEmpty()) {entries["$parent/"]=byteArrayOf();parent=parent.substringBeforeLast('/',"")}
+     entries[name]=bytes
+    }
+    return entries
+   }
+   override fun exportArchive():ByteArray {
+    archiveFailure?.let {throw it}
+    archiveExports++;exports++;return WholeSaveTree.encode(tree()).also {sentArchive=it;afterExport?.also {afterExport=null}?.invoke()}
   }
   var targetChanged=false;var failRestore=false;var targetReads=0
   val target=AndroidGameTarget(identity,"synthetic-896",896,"b".repeat(64),"c".repeat(64))
@@ -42,10 +51,10 @@ class SimpleAndroidFacadeTest {
   }
   override fun restoreFrom(preparedDirectory:Path,expectedCurrentFiles:Map<String,String>)=error("unexpected fallback restore")
   override fun restoreVerified(snapshot:Snapshot,expectedCurrentFiles:Map<String,String>):AndroidRestoreReceipt {
-   require(content.mapValues {hash(it.value)}==expectedCurrentFiles)
-   restores++;check(!failRestore) {"Synthetic helper unavailable"};content=Snapshots.verify(snapshot,AndroidGameAdapter(identity)).toMutableMap()
+    require(WholeSaveTree.hashes(tree())==expectedCurrentFiles)
+    restores++;check(!failRestore) {"Synthetic helper unavailable"};content=WholeSaveTree.decode(snapshot.zip).filterKeys {!it.endsWith('/')}.toMutableMap()
    afterRestore?.also {afterRestore=null}?.invoke()
-   return AndroidRestoreReceipt(targetGame(),snapshot.manifest.files,content.values.sumOf {it.size.toLong()})
+    return AndroidRestoreReceipt(targetGame(),snapshot.manifest.files,content.values.sumOf {it.size.toLong()},true)
   }
    override fun readSnapshot()=if(!observationSupported)null else AndroidSaveObservation(targetGame(),content.mapValues {(name,bytes)->AndroidSaveFile(hash(bytes),bytes.size.toLong(),if(name=="rankings.dat")1700000100000 else 1700000000000)},content.filterKeys {it.endsWith("/game.dat") || it=="rankings.dat"})
  }
@@ -107,7 +116,7 @@ class SimpleAndroidFacadeTest {
  @Test fun localObservationTimeSurvivesHistoryAndUnknownExportDoesNotInventTime() {
   val store=Store();val bridge=Bridge().also {it.content["rankings.dat"]="{}".encodeToByteArray()};val facade=facade(bridge,store)
   val first=facade.historyPresentation(facade.inspectHome()).simple!!
-  assertEquals("2023-11-14T22:15:00Z",first.localModifiedAt)
+   assertNull(first.localModifiedAt)
   assertEquals("Android",first.localDevice!!.label)
   val full=facade.historyPresentation(facade.inspectHomeHistory()).simple!!
   assertEquals(first.localModifiedAt,full.localModifiedAt);assertEquals(first.localDevice,full.localDevice)
@@ -122,7 +131,7 @@ class SimpleAndroidFacadeTest {
   val store=Store();val bridge=Bridge();val facade=facade(bridge,store)
   val ids=(1..3).map {turn->
    bridge.content=files(turn).toMutableMap()
-   val expected=contentSha256(bridge.content.mapValues {hash(it.value)})
+    val expected=WholeSaveTree.contentId(WholeSaveTree.hashes(bridge.tree()))
    val id=requireNotNull(facade.upload(facade.inspectHome()).snapshotId)
    assertEquals(expected,id);assertEquals("",store.nodes.getValue(id).name)
    id
@@ -134,7 +143,7 @@ class SimpleAndroidFacadeTest {
   bridge.content=files(4).toMutableMap();val view=facade.inspectHome()
   facade.renameCurrent(view,"Custom name")
   val named=requireNotNull(facade.upload(view).snapshotId)
-  assertEquals(contentSha256(bridge.content.mapValues {hash(it.value)}),named)
+   assertEquals(WholeSaveTree.contentId(WholeSaveTree.hashes(bridge.tree())),named)
    assertEquals("Custom name",store.nodes.getValue(named).name)
    bridge.content=files(5).toMutableMap()
    val next=requireNotNull(facade.upload(facade.inspectHome()).snapshotId)
@@ -169,17 +178,17 @@ class SimpleAndroidFacadeTest {
  @Test fun directArchiveUploadsSameBytesWithoutFilesystemExportAndRestores() {
   val store=Store();val bridge=Bridge().also {it.archiveMode=true};val facade=facade(bridge,store)
   val first=facade.upload(facade.inspectHome());val id=requireNotNull(first.snapshotId)
-  assertEquals(0,bridge.exports);assertEquals(1,bridge.archiveExports)
-  assertSame(bridge.sentArchive,store.objects.getValue(id))
-  assertEquals(contentSha256(bridge.content.mapValues {hash(it.value)}),id)
+   assertEquals(2,bridge.exports);assertEquals(2,bridge.archiveExports)
+   assertContentEquals(WholeSaveTree.encode(bridge.tree()),store.objects.getValue(id))
+   assertEquals(WholeSaveTree.contentId(WholeSaveTree.hashes(bridge.tree())),id)
   bridge.content=files(2).toMutableMap()
-  facade.restoreSelected(requireNotNull(first.refreshedInspection),id,true)
+   facade.restoreSelected(facade.inspectHomeHistory(),id,true)
   files().forEach {(name,bytes)->assertContentEquals(bytes,bridge.content.getValue(name))}
  }
  @Test fun archiveIoFailureAndCancellationDoNotPublish() {
   for(failure in listOf(java.io.IOException("synthetic read failure"),InterruptedException())) {
-   val store=Store();val bridge=Bridge().also {it.archiveMode=true;it.archiveFailure=failure};val facade=facade(bridge,store)
-   val view=facade.inspectHome();store.calls.clear()
+   val store=Store();val bridge=Bridge().also {it.archiveMode=true};val facade=facade(bridge,store)
+   val view=facade.inspectHome();bridge.archiveFailure=failure;store.calls.clear()
    assertFails {facade.upload(view)}
    assertTrue(store.calls.isEmpty());assertNull(store.tip)
   }
@@ -200,8 +209,8 @@ class SimpleAndroidFacadeTest {
   assertTrue(view.isOverwriteConflict);val rejected=b.upload(view);assertTrue(rejected.isConflict)
   val refreshed=requireNotNull(rejected.refreshedInspection);val old=store.tip
   val accepted=b.overwriteCloudSuccessors(refreshed,requireNotNull(refreshed.overwriteTargetSnapshotId))
-  assertFalse(accepted.isConflict);assertNull(store.nodes.getValue(requireNotNull(accepted.snapshotId)).parentId);assertTrue(store.nodes.containsKey(old))
-  assertEquals(listOf(accepted.snapshotId),b.historyPresentation(requireNotNull(accepted.refreshedInspection)).simple!!.nodes.map {it.hashId})
+   assertFalse(accepted.isConflict);assertEquals(old,store.nodes.getValue(requireNotNull(accepted.snapshotId)).parentId);assertTrue(store.nodes.containsKey(old))
+    assertEquals(listOf(accepted.snapshotId,old),b.historyPresentation(requireNotNull(accepted.refreshedInspection)).simple!!.nodes.map {it.hashId})
  }
  @Test fun overwriteReceiptExcludesReplacedBranchWithoutReadingHistory() {
   val store=Store();val bridge=Bridge();val facade=facade(bridge,store)

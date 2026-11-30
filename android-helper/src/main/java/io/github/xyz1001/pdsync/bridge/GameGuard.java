@@ -12,7 +12,7 @@ import java.util.Iterator;
 import java.util.List;
 
 
-/** Bound package and save-path identity. Transfers do not poll game lifecycle state. */
+/** Bound package identity and a one-shot process visibility gate for destructive writes. */
 final class GameGuard {
     static final String MAIN = "io.github.xyz1001.pdsync.android";
     private GameBinding binding;
@@ -91,6 +91,37 @@ final class GameGuard {
             throw new BridgeFailure("GAME_MISSING", "The selected patched game or bridge is not installed", e3);
         } catch (SecurityException e4) {
             throw new BridgeFailure("PROCESS_STATE_UNKNOWN", "Installed game identity cannot be inspected", e4);
+        }
+    }
+
+    PackageInfo requireQuiescent() throws BridgeFailure {
+        PackageInfo game = installedGame();
+        GameBinding binding = binding();
+        try {
+            ActivityManager manager = (ActivityManager) context.getSystemService("activity");
+            List<ActivityManager.RunningAppProcessInfo> processes = manager == null ? null : manager.getRunningAppProcesses();
+            if (processes == null) throw new BridgeFailure("PROCESS_STATE_UNKNOWN", "Game UID process visibility is unavailable");
+            List<ActivityManager.ProcessErrorStateInfo> errors = manager.getProcessesInErrorState();
+            if (errors != null) for (ActivityManager.ProcessErrorStateInfo error : errors)
+                if (error.uid == Process.myUid()) throw new BridgeFailure("PROCESS_STATE_UNKNOWN", "A game UID process is crashing or unresponsive");
+            boolean own = false;
+            for (ActivityManager.RunningAppProcessInfo process : processes) {
+                if (process.uid != Process.myUid()) continue;
+                if (process.pid == Process.myPid()) {
+                    if (!binding.isHelperProcess(process.processName, process.pkgList))
+                        throw new BridgeFailure("PROCESS_STATE_UNKNOWN", "Bridge process identity is ambiguous");
+                    own = true;
+                } else {
+                    if (!binding.isGameProcess(process.processName, process.pkgList))
+                        throw new BridgeFailure("PROCESS_STATE_UNKNOWN", "An unknown process is running in the game UID");
+                    if (GameBinding.blocksTransfer(process.importance))
+                        throw new BridgeFailure("GAME_FOREGROUND", "Return from the game before restoring its files");
+                }
+            }
+            if (!own) throw new BridgeFailure("PROCESS_STATE_UNKNOWN", "Cannot verify bridge process visibility");
+            return game;
+        } catch (SecurityException denied) {
+            throw new BridgeFailure("PROCESS_STATE_UNKNOWN", "Game UID process observation was denied", denied);
         }
     }
 

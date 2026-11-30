@@ -10,7 +10,6 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
-import pdsync.DirectoryMetadataKt;
 import pdsync.android.app.AndroidGameIdentity;
 import pdsync.android.app.AndroidGameTarget;
 import pdsync.android.app.AndroidRestoreReceipt;
@@ -82,6 +81,7 @@ public final class RootGameBridge implements GameAccessBackend, AutoCloseable {
     @Override public void close(){if(ownedTransport!=null)ownedTransport.close();}
     @Override public Mode mode(){return Mode.ROOT_DIRECT;}
     @Override public Capabilities capabilities(){return supported;}
+    @Override public boolean supportsWholeSaveTree(){return true;}
     /** Only a foreground explicit user action may call this method. */
     public String probeAuthorization() {
         call(RootProtocol.Command.PROBE,null,true);
@@ -108,8 +108,13 @@ public final class RootGameBridge implements GameAccessBackend, AutoCloseable {
     @Override public byte[] exportArchive() {
         try(AutoCloseable scope=beginExportIdentity()) {
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-            call(RootProtocol.Command.EXPORT,new SaveArchive.LimitedOutputStream(bytes,SaveArchive.MAX_BYTES),false);
-            return bytes.toByteArray();
+            RootProtocol.Response reply=call(RootProtocol.Command.EXPORT,new SaveArchive.LimitedOutputStream(bytes,SaveArchive.MAX_BYTES),false);
+            byte[] archive=bytes.toByteArray();
+            Map<String,byte[]> entries=pdsync.WholeSaveTree.INSTANCE.decode(archive);
+            Map<String,String> hashes=pdsync.WholeSaveTree.INSTANCE.hashes(entries);
+            long total=0;for(byte[] value:entries.values())total+=value.length;
+            requireInventory(reply,pdsync.WholeSaveTree.INSTANCE.contentId(hashes),hashes.size(),total,"ROOT_INVALID_REPLY");
+            return archive;
         } catch(BridgeDiagnostics.Failure failure) {throw atStage(BridgeDiagnostics.Stage.EXPORT,failure);}
         catch(Exception failure) {throw failure("ROOT_EXPORT_FAILED",failure);}
         finally {exportIdentity.remove();}
@@ -126,7 +131,8 @@ public final class RootGameBridge implements GameAccessBackend, AutoCloseable {
             try(InputStream input=Files.newInputStream(archive,LinkOption.NOFOLLOW_LINKS)) {
                 inventory=SaveArchiveCodec.readExportArchive(input,destination);
             }
-
+            requireInventory(reply,pdsync.WholeSaveTree.INSTANCE.contentId(inventory.hashes),
+                    inventory.hashes.size(),inventory.bytes,"ROOT_INVALID_REPLY");
         }catch(BridgeDiagnostics.Failure failure){throw atStage(BridgeDiagnostics.Stage.EXPORT,failure);}
         catch(Exception failure){throw failure("ROOT_EXPORT_FAILED",failure);}
         finally {exportIdentity.remove();if(archive!=null)try{Files.deleteIfExists(archive);}catch(IOException ignored){}}
@@ -154,23 +160,16 @@ public final class RootGameBridge implements GameAccessBackend, AutoCloseable {
         if (!supported.restoreSupported) throw failure("ROOT_RESTORE_UNSUPPORTED", null);
         try {
             AndroidGameTarget target = targetGame();
-            if (expectedCurrentFiles == null || expectedCurrentFiles.size() > 4096)
+            if (expectedCurrentFiles == null)
                 throw failure("ROOT_INVALID_REQUEST", null);
-            for (Map.Entry<String,String> entry : expectedCurrentFiles.entrySet()) {
-                SaveArchiveCodec.validateName(entry.getKey());
-                if (!RootBinding.isHash(entry.getValue())) throw failure("ROOT_INVALID_REQUEST", null);
-            }
+            pdsync.WholeSaveTree.INSTANCE.validateHashes(expectedCurrentFiles);
             Map<String,String> desired = new java.util.TreeMap<>(snapshot.getManifest().getFiles());
-            if (desired.size() > 4096) throw failure("ROOT_INVALID_REQUEST", null);
-            for (Map.Entry<String,String> entry : desired.entrySet()) {
-                SaveArchiveCodec.validateName(entry.getKey());
-                if (!RootBinding.isHash(entry.getValue())) throw failure("ROOT_INVALID_REQUEST", null);
-            }
+            pdsync.WholeSaveTree.INSTANCE.validateHashes(desired);
             byte[] archive = snapshot.getZip();
             if (archive.length < 22 || archive.length > SaveArchiveCodec.MAX_BYTES)
                 throw failure("ROOT_INVALID_REQUEST", null);
-            String expected = DirectoryMetadataKt.contentSha256(expectedCurrentFiles);
-            String desiredFingerprint = DirectoryMetadataKt.contentSha256(desired);
+            String expected = pdsync.WholeSaveTree.INSTANCE.contentId(expectedCurrentFiles);
+            String desiredFingerprint = pdsync.WholeSaveTree.INSTANCE.contentId(desired);
             RootProtocol.Request request = new RootProtocol.Request(RootProtocol.Command.RESTORE,
                     selected.binding(), expected, desiredFingerprint, archive.length);
             RootProtocol.Response reply;
@@ -189,7 +188,7 @@ public final class RootGameBridge implements GameAccessBackend, AutoCloseable {
             if (reply.outcome == RootProtocol.Outcome.RESTORED_CLEANUP_PENDING)
                 throw failure("ROOT_RESTORE_COMMITTED_CLEANUP_PENDING", BridgeDiagnostics.rootDetail(
                         reply.diagnosticStage.name(), reply.diagnosticCategory.name(), reply.errno));
-            return new AndroidRestoreReceipt(after, desired, reply.contentBytes);
+            return new AndroidRestoreReceipt(after, desired, reply.contentBytes, true);
         } catch (BridgeDiagnostics.Failure failure) { throw atStage(BridgeDiagnostics.Stage.RESTORE, failure); }
         catch (Exception failure) {
             throw atStage(BridgeDiagnostics.Stage.RESTORE, failure("ROOT_RESTORE_FAILED", failure));
@@ -200,12 +199,8 @@ public final class RootGameBridge implements GameAccessBackend, AutoCloseable {
         Path archive=null,verification=null;
         try {
             targetGame();
-            if(expectedCurrentFiles==null||expectedCurrentFiles.size()>4096)throw failure("ROOT_INVALID_REQUEST",null);
-            for(Map.Entry<String,String> entry:expectedCurrentFiles.entrySet()) {
-                SaveArchiveCodec.validateName(entry.getKey());
-                if(!RootBinding.isHash(entry.getValue()))throw failure("ROOT_INVALID_REQUEST",null);
-            }
-            String expected=DirectoryMetadataKt.contentSha256(expectedCurrentFiles);
+            pdsync.WholeSaveTree.INSTANCE.validateHashes(expectedCurrentFiles);
+            String expected=pdsync.WholeSaveTree.INSTANCE.contentId(expectedCurrentFiles);
             archive=Files.createTempFile(stagingDirectory.toPath(),"root-restore-",".zip");
             SaveArchiveCodec.writeRestoreArchive(source,archive.toFile());
             verification=Files.createTempDirectory(stagingDirectory.toPath(),"root-restore-verify-");
@@ -214,7 +209,7 @@ public final class RootGameBridge implements GameAccessBackend, AutoCloseable {
                 desired=SaveArchiveCodec.readExportArchive(input,verification);
             }
             RootExportValidation.requireCompleteArchive(archive.toFile(),(int)Files.size(archive),desired.hashes.size());
-            String desiredFingerprint=DirectoryMetadataKt.contentSha256(desired.hashes);
+            String desiredFingerprint=pdsync.WholeSaveTree.INSTANCE.contentId(desired.hashes);
             RootProtocol.Request request=new RootProtocol.Request(RootProtocol.Command.RESTORE,selected.binding(),expected,desiredFingerprint,(int)Files.size(archive));
             RootProtocol.Response reply;
             try(InputStream upload=Files.newInputStream(archive,LinkOption.NOFOLLOW_LINKS)) {

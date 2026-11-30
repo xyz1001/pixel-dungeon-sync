@@ -8,8 +8,8 @@ a working capability. Passing host tests is not device validation.
 ## Shared-core inputs
 
 - The normal sync facade supplies the existing expected-current-files hash map.
-- The existing shared `SaveArchive` reader validates bounded incoming bytes,
-  permitted paths and complete runs. The adapter then creates `Incoming` with an
+- The shared `SaveArchive` reader validates bounded incoming bytes and portable
+  paths, including explicitly represented directories. The adapter creates `Incoming` with an
   opaque local content token plus hashes, sizes and modification times. There are
   no archive-supplied UID, GID, mode, SELinux label or filesystem paths in this API.
 - `Target` combines `RootBinding.fingerprint()` with the canonical PM dataDir,
@@ -23,7 +23,8 @@ a working capability. Passing host tests is not device validation.
 Existing replacement paths retain exact locally observed UID/GID/mode/SELinux
 attributes. New entries use consistent same-type local sibling attributes, or the
 nearest verified local directory's owner/group/category with private 0600/0700
-permissions. Ambiguous sibling attributes and type changes are refused. Confirm
+permissions. Ambiguous sibling attributes are refused; type replacements derive
+attributes from other trusted local entries. Confirm
 inherited categories are valid on the device before publishing staged entries.
 Never accept remote attributes, guess a global app category, recursively
 chown/relabel the game, or disable SELinux.
@@ -60,17 +61,21 @@ chown/relabel the game, or disable SELinux.
 
 ## Finite recovery
 
-New schema-2 journals remove changed allowlisted original entries, then publish
+New schema-3 journals remove every original top-level entry, including identical
+ones, then publish
 verified staged incoming entries with no-replace rename. Removal checks content,
 metadata and pinned identities and deletes children before directories. No original
 backup, displaced copy or rollback snapshot is created.
 
-Only the recorded layout or its permitted adjacent operation may be accepted
-after interruption. Recovery resumes the requested overwrite; it never claims
-the original was restored. A partially removed subtree or unexpected external
-mutation fails closed, retaining the journal and incoming staging for review.
+Recovery accepts the recorded layout or its permitted adjacent operation. For
+schema 3 only, it can also complete the current removal if the remaining subtree
+is a strict subset with unchanged content, attributes and captured inode identities,
+and all other areas and top-level entries match exactly. Unexpected changes fail
+closed with the journal and staging retained. Recovery never claims the original
+was restored. Repeated interruptions remain recoverable under the same checks.
 
-Schema-1 journals remain readable for legacy recovery using existing files only.
+Schema-1 and schema-2 journals retain their original differential move plans.
+Schema-1 recovery uses existing files only.
 Existing backup and displaced data are preserved, so terminal cleanup remains
 pending when retaining them prevents safely reusing the workspace.
 

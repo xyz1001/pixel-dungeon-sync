@@ -111,7 +111,7 @@ public final class SaveBridgeProvider extends ContentProvider {
                             return exportSave();
                         }
                         if ("readSnapshot".equals(str)) {
-                            noExtras(bundle); requireNoPending(); return readSnapshot();
+                            noExtras(bundle); throw new BridgeFailure("UNSUPPORTED", "Full-tree observation requires ZIP export");
                         }
                         if ("restore".equals(str)) {
                             requireNoPending();
@@ -147,9 +147,10 @@ public final class SaveBridgeProvider extends ContentProvider {
         reply.putBoolean("accessAuthenticated", true);
         reply.putBoolean("authenticated", true);
         reply.putBoolean("metadataOnly", true);
+        reply.putBoolean("wholeSaveTree", true);
         reply.putInt("accessProtocolVersion", 1);
-        reply.putInt("singlePassReadVersion", 1);
-        reply.putInt("readSnapshotVersion", 1);
+        reply.putInt("singlePassReadVersion", 0);
+        reply.putInt("readSnapshotVersion", 0);
         reply.putInt("restoreResultVersion", 1);
         reply.putInt("restoreWithoutBackupVersion", 1);
         return reply;
@@ -178,8 +179,9 @@ public final class SaveBridgeProvider extends ContentProvider {
         if (Files.exists(this.backups.toPath(), LinkOption.NOFOLLOW_LINKS))
             SafeSaveTree.checkDirectory(this.backups);
         if (!pendingPresent() && Files.exists(new File(this.area, "restore-workspace.properties").toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            this.stage = FileFailureDetails.Stage.CLEANUP;
-            restoreWorkspace().cleanupRecorded();
+            // A process may have died after live deletion. Preserve incoming data
+            // and its identity receipt rather than guessing whether cleanup is safe.
+            throw new BridgeFailure("RECOVERY_REQUIRED", "An interrupted restore workspace must be preserved");
         }
         if (pendingPresent()) {
             return;
@@ -206,6 +208,7 @@ public final class SaveBridgeProvider extends ContentProvider {
         Bundle bundleOk = ok();
         bundleOk.putBoolean("ready", !pendingPresent());
         describeBinding(bundleOk);
+        bundleOk.putBoolean("wholeSaveTree", true);
         bundleOk.putString("gameVersion", game.versionName);
         bundleOk.putLong("gameVersionCode", AndroidApiCompat.versionCode(game));
         bundleOk.putBoolean("gameForeground", false);
@@ -417,31 +420,43 @@ public final class SaveBridgeProvider extends ContentProvider {
                 try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(descriptor.getFileDescriptor()))) {
                     requested = SaveArchive.extract(input, incoming);
                 }
+                // Keep the original staged archive tree until final verification. Publish
+                // from an independently validated copy, never by consuming that original.
+                File publication = mkdir(new File(session.handle.file(), "publication"));
+                Os.lseek(descriptor.getFileDescriptor(), 0, OsConstants.SEEK_SET);
+                try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(descriptor.getFileDescriptor()))) {
+                    SaveArchive.Inventory copy = SaveArchive.extract(input, publication);
+                    if (!requested.hashes.equals(copy.hashes) || requested.bytes != copy.bytes)
+                        throw new BridgeFailure("ARCHIVE_CHANGED", "Restore archive changed while staging");
+                }
                 this.stage = FileFailureDetails.Stage.ARCHIVE_DESCRIPTOR_RECHECK;
                 if (!SafeSaveTree.identity(descriptorBefore).equals(SafeSaveTree.identity(Os.fstat(descriptor.getFileDescriptor()))))
                     throw new BridgeFailure("ARCHIVE_CHANGED", "Restore archive changed while reading");
                 session.handle.validate(); this.stage = FileFailureDetails.Stage.CAPTURE;
                 tree = new SafeSaveTree(transferRoot(), this.guard);
                 SafeSaveTree.State captured = tree.scan(null, true);
-                if (captured.inventory.hashes.equals(requested.hashes)) {
-                    Bundle result = describe(captured.inventory); result.putBoolean("unchanged", true); result.putInt("restoreResultVersion", 1); return result;
-                }
                 if (!expected.equals(captured.inventory.fingerprint()))
                     throw new BridgeFailure("STALE_EXPORT", "Game save no longer matches the exported copy; refresh before restoring");
                 currentHashes = new TreeMap<>(captured.inventory.hashes);
-                replace(tree, incoming, requested, session.handle, currentHashes, mutated);
+                session.retain = true;
+                replace(tree, publication, requested, session.handle, currentHashes, mutated);
                 Bundle result = describe(requested); result.putInt("restoreResultVersion", 1);
                 session.committed = true; return result;
             } catch (IOException | ErrnoException error) {
                 rememberFailure(error);
-                if (mutated[0])
+                if (mutated[0]) {
+                    session.retain = true;
                     throw new BridgeFailure("RESTORE_INCOMPLETE", "Restore did not finish; save files may be partially replaced", error);
+                }
                 throw error;
             }
         }
     }
 
     private Bundle recover() throws IOException, ErrnoException {
+        // Old pending journals describe allowlisted backups. Never replay them with
+        // whole-tree clearing semantics; leave their data and receipt untouched.
+        if (pendingPresent()) throw new BridgeFailure("RECOVERY_REQUIRED", "Legacy restore needs its original recovery implementation");
         if (!pendingPresent()) {
             throw new BridgeFailure("NO_PENDING_RECOVERY", "There is no interrupted restore to recover");
         }
@@ -531,15 +546,17 @@ public final class SaveBridgeProvider extends ContentProvider {
         handle.validate();
 
         syncTreeDirectories(file);
+        this.guard.requireQuiescent();
         File[] fileArrListFiles = safeSaveTree.root.listFiles();
         if (fileArrListFiles == null) {
             throw new IOException("Cannot enumerate restore target");
         }
         int length = fileArrListFiles.length;
         int i = 0;
+        boolean checkedBeforeClear = false;
         while (i < length) {
             File file3 = fileArrListFiles[i];
-            if (SaveArchive.included(file3.getName())) {
+            {
                 handle.validate();
 
                 SafeSaveTree.checkDirectory(safeSaveTree.root);
@@ -552,6 +569,10 @@ public final class SaveBridgeProvider extends ContentProvider {
                 handle.validate();
                 if (!map.equals(safeSaveTree.scan(null, false).inventory.hashes))
                     throw new BridgeFailure("SAVE_CHANGED", "Save changed before replacement");
+                if (!checkedBeforeClear) {
+                    this.guard.requireQuiescent();
+                    checkedBeforeClear = true;
+                }
                 this.stage = FileFailureDetails.Stage.MOVE_OLD;
                 // No copy, quarantine, or rollback of old save data is created.
                 zArr[0] = true; // A failed recursive delete may already have changed the target.
@@ -570,6 +591,7 @@ public final class SaveBridgeProvider extends ContentProvider {
         if (fileArrListFiles2 == null) {
             throw new IOException("Cannot enumerate staged saves");
         }
+        if (!checkedBeforeClear) this.guard.requireQuiescent();
         int length2 = fileArrListFiles2.length;
         int i2 = 0;
         while (i2 < length2) {
@@ -577,6 +599,8 @@ public final class SaveBridgeProvider extends ContentProvider {
             handle.validate();
 
             SafeSaveTree.checkDirectory(safeSaveTree.root);
+            if (!map.equals(safeSaveTree.scan(null, false).inventory.hashes))
+                throw new BridgeFailure("SAVE_CHANGED", "Save changed before publication");
             if (!SaveArchive.safeName(file4.getName())) {
                 throw new IOException("Unsafe staged root");
             }
@@ -743,6 +767,7 @@ public final class SaveBridgeProvider extends ContentProvider {
 
     private final class RestoreSession implements AutoCloseable {
         boolean committed;
+        boolean retain;
         final RestoreWorkspace.Handle handle;
 
         RestoreSession(RestoreWorkspace.Handle handle) {
@@ -751,6 +776,7 @@ public final class SaveBridgeProvider extends ContentProvider {
 
         @Override // java.lang.AutoCloseable
         public void close() throws IOException {
+            if (retain && !committed) return;
             try {
                 SaveBridgeProvider.this.stage = FileFailureDetails.Stage.CLEANUP;
                 if (SaveBridgeProvider.this.pendingPresent()) {
@@ -850,6 +876,7 @@ public final class SaveBridgeProvider extends ContentProvider {
         Bundle bundleOk = ok();
         describeBinding(bundleOk);
         bundleOk.putString("fingerprint", inventory.fingerprint());
+        // Historical wire name: full-tree receipts count typed entries, including directories.
         bundleOk.putInt("fileCount", inventory.hashes.size());
         bundleOk.putLong("byteCount", inventory.bytes);
         return bundleOk;

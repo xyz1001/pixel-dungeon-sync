@@ -9,21 +9,11 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.HashSet;
-import java.util.Set;
 
 
 public final class SaveDirectoryPolicy {
-    private static final Set<String> EXCLUDED = new HashSet(Arrays.asList("settings.dat", "settings.xml", "preferences.dat", "preferences.xml", "ShatteredPixelDungeon.xml", "bones.dat", ".nomedia", ".pdsync-meta.json"));
-
-    // Exact known non-save files. Unlike the legacy exclusions above, their type must
-    // be verified: a directory or symlink with one of these names is still unknown.
-    private static final Set<String> REGULAR_FILE_EXCLUSIONS = new HashSet<>(Arrays.asList(
-            "profileInstalled", "profileinstaller_profileWrittenFor_lastUpdateTime.dat", "keybinds.dat"));
-
     // These are diagnostic payload limits, independent of the archive/transfer limits.
     public static final int MAX_DIAGNOSTIC_ENTRIES = 64;
     public static final int MAX_DIAGNOSTIC_NAME_LENGTH = 96;
@@ -116,8 +106,7 @@ public final class SaveDirectoryPolicy {
                 if (++count > SaveArchive.MAX_ENTRIES)
                     throw new BridgeFailure("SAVE_TOO_LARGE", "Too many entries in the selected game's files directory");
                 String name = entry.getFileName().toString();
-                boolean supported = SaveArchive.included(name);
-                boolean regularFileExclusion = REGULAR_FILE_EXCLUSIONS.contains(name);
+                boolean supported = SaveArchive.safeName(name);
                 BasicFileAttributes attrs = null;
                 try {
                     // Metadata only. Never open a file, descend into a directory or resolve a link target.
@@ -125,26 +114,15 @@ public final class SaveDirectoryPolicy {
                 } catch (IOException unavailable) {
                     // Preserve the existing policy: included entries and exact known non-save files
                     // require a verified type. Optional diagnostics must not change excluded/unknown handling.
-                    if (supported || regularFileExclusion) throw unavailable;
+                    if (supported) throw unavailable;
                 }
                 Classification classification;
                 if (supported) {
-                    boolean expected = name.matches("game[0-9]+") ? attrs.isDirectory() : attrs.isRegularFile();
+                    boolean expected = attrs.isDirectory() || attrs.isRegularFile();
                     if (attrs.isSymbolicLink() || !expected)
                         throw new BridgeFailure("UNSAFE_SAVE_PATH", "A supported save entry is linked or has an unexpected file type");
                     included++;
                     classification = Classification.INCLUDED;
-                } else if (regularFileExclusion) {
-                    if (attrs.isRegularFile() && !attrs.isSymbolicLink()) {
-                        excluded++;
-                        classification = Classification.EXCLUDED;
-                    } else {
-                        unrecognized++;
-                        classification = Classification.UNRECOGNIZED;
-                    }
-                } else if (EXCLUDED.contains(name)) {
-                    excluded++;
-                    classification = Classification.EXCLUDED;
                 } else {
                     unrecognized++;
                     classification = Classification.UNRECOGNIZED;

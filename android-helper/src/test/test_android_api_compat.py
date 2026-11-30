@@ -565,7 +565,9 @@ class AndroidApiCompatTests(unittest.TestCase):
         self.assertLess(block.index("ARCHIVE_DESCRIPTOR_RECHECK"), block.index("SaveArchive.extract"))
         self.assertLess(block.index("SaveArchive.extract"), block.index("Restore archive changed while reading"))
         self.assertLess(block.index("Restore archive changed while reading"), block.index("SafeSaveTree.State captured"))
-        self.assertLess(block.index("expected.equals(captured.inventory.fingerprint())"), block.index("replace(tree, incoming"))
+        self.assertLess(block.index("expected.equals(captured.inventory.fingerprint())"), block.index("replace(tree, publication"))
+        self.assertEqual(2, block.count("SaveArchive.extract"))
+        self.assertLess(block.index("session.retain = true"), block.index("replace(tree, publication"))
         for forbidden in ('writePending(', 'writeArchive(', 'restorePending(', '"original"', '"removed"', 'WRITE_BACKUP', 'WRITE_JOURNAL', 'RESTORE_ROLLED_BACK'):
             self.assertNotIn(forbidden, block)
         self.assertIn('tree.scan(null, true)', block)
@@ -574,6 +576,20 @@ class AndroidApiCompatTests(unittest.TestCase):
         self.assertNotIn('deleteUnusedBackup', source)
         self.assertNotIn('Files.deleteIfExists(new File(this.backups', source)
         self.assertIn("READ_ARCHIVE", (PRODUCTION / "FileFailureDetails.java").read_text())
+
+    def test_restore_process_guard_is_one_shot_and_precedes_mutation(self):
+        guard = (PRODUCTION / "GameGuard.java").read_text()
+        source = (PRODUCTION / "SaveBridgeProvider.java").read_text()
+        replace = source[source.index("    private void replace("):source.index("    private static SafeSaveTree.Validation")]
+        self.assertLess(replace.index("syncTreeDirectories(file)"), replace.index("this.guard.requireQuiescent()"))
+        self.assertLess(replace.index("this.guard.requireQuiescent()"), replace.index("SafeSaveTree.deleteEntry"))
+        self.assertIn("if (!checkedBeforeClear) this.guard.requireQuiescent()", replace)
+        self.assertIn("getRunningAppProcesses()", guard)
+        self.assertIn("isHelperProcess", guard)
+        self.assertIn("isGameProcess", guard)
+        self.assertIn("blocksTransfer", guard)
+        self.assertIn("PROCESS_STATE_UNKNOWN", guard)
+        self.assertNotIn("Thread.sleep", guard)
 
 
 if __name__ == "__main__":

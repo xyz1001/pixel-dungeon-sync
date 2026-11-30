@@ -9,7 +9,6 @@ import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -103,20 +102,13 @@ public final class RootSaveTree {
             requireDirectory(filesBefore);
             try (RootFileSystem.Directory files = fs.openDirectory(data, "files")) {
                 same(filesBefore, files.stat());
-                SaveDirectoryPolicy.Content content = fs.content(files);
-                if (content.state == SaveDirectoryPolicy.ContentState.MISSING_DIRECTORY)
-                    throw failure(RootProtocol.Status.MISSING_DIRECTORY);
-                if (content.state == SaveDirectoryPolicy.ContentState.UNRECOGNIZED_LAYOUT)
-                    throw failure(RootProtocol.Status.UNRECOGNIZED_LAYOUT);
                 metadata.put("<data>", dataBefore.identity()); metadata.put("", filesBefore.identity());
-                long[] total = {0}; int[] count = {0};
+                long[] total = {0}; int[] count = {0, 0};
                 walk(files, "", 0, hashes, metadata, bytes, modified, sizes, summaryOnly, new HashSet<>(), total, count);
                 same(filesBefore, files.stat()); same(dataBefore, data.stat());
                 same(filesBefore, fs.childStat(data, "files"));
                 fs.revalidateRoot(binding, data, files);
-                try { SaveArchive.requireCompleteRuns(hashes.keySet()); }
-                catch (IOException incomplete) { throw failure(RootProtocol.Status.CHANGED); }
-                return new Snapshot(hashes, total[0], content.state.name(), metadata, bytes, modified, sizes);
+                return new Snapshot(hashes, total[0], hashes.isEmpty() ? "EMPTY_DIRECTORY" : "ALLOWLISTED_FILES_PRESENT", metadata, bytes, modified, sizes);
             }
         }
     }
@@ -139,21 +131,23 @@ public final class RootSaveTree {
                     || basename.indexOf('/') >= 0 || basename.indexOf('\\') >= 0)
                 throw failure(RootProtocol.Status.UNSAFE_PATH);
             String name = prefix.isEmpty() ? basename : prefix + "/" + basename;
-            if (!SaveArchive.included(name)) continue;
             if (depth + 1 > limits.depth || !SaveArchive.safeName(name)
-                    || !names.add(name.toLowerCase(Locale.ROOT))) throw failure(RootProtocol.Status.UNSAFE_PATH);
+                    || !names.add(SaveArchive.aliasKey(name))) throw failure(RootProtocol.Status.UNSAFE_PATH);
             RootFileSystem.Stat before = fs.childStat(parent, basename); requireOwner(before);
             if (before.directory()) {
-                if (prefix.isEmpty() && !basename.matches("game[0-9]+")) throw failure(RootProtocol.Status.UNSAFE_PATH);
                 try (RootFileSystem.Directory directory = fs.openDirectory(parent, basename)) {
                     same(before, directory.stat());
                     metadata.put(name, before.identity());
+                    String key = name + "/";
+                    hashes.put(key, SaveArchive.sha256(new byte[0]));
+                    modified.put(key, modifiedMillis(before)); sizes.put(key, 0L);
+                    if (bytes != null && !summaryOnly) bytes.put(key, new byte[0]);
                     walk(directory, name, depth + 1, hashes, metadata, bytes, modified, sizes, summaryOnly, names, total, count);
                     same(before, directory.stat());
                 }
             } else {
                 requireRegular(before);
-                if (hashes.size() >= limits.files || before.size < 0 || before.size > limits.bytes - total[0])
+                if (++count[1] > limits.files || before.size < 0 || before.size > limits.bytes - total[0])
                     throw failure(RootProtocol.Status.TOO_LARGE);
                 MessageDigest hash = SaveArchive.digest(); long size = 0;
                 ByteArrayOutputStream copy = bytes == null || (summaryOnly && !SaveArchive.summaryFile(name)) ? null : new ByteArrayOutputStream((int) before.size);
