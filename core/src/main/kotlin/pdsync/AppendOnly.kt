@@ -1,5 +1,6 @@
 package pdsync
 
+import pdsync.i18n.CoreMessages
 import pdsync.i18n.CoreValidationMessages
 
 import pdsync.i18n.CoreSessionMessages
@@ -698,3 +699,60 @@ internal fun requireUniqueJsonKeys(text: String) {
  }
  require(scopes.isEmpty()) { CoreValidationMessages.UNTERMINATED_JSON_OBJECT.text() }
 }
+
+/**
+ * Snapshot-facing lists may collapse exact immutable duplicates, but must never collapse the
+ * commit graph: equal content does not prove equal ancestry. Prefer an observed tip, then the
+ * lexicographically smallest commit ID, solely as a deterministic handle for those same bytes.
+ * Downloads still verify the archive and ProfileSession.remember checks exact ZIP equality.
+ */
+internal fun Iterable<AppendCommit>.snapshotRepresentatives(preferredIds: Set<String> = emptySet()): List<AppendCommit> =
+ groupBy { it.snapshot.id }.values.map { copies ->
+  val first = copies.first()
+  if (copies.any { it.snapshot != first.snapshot || it.objectBytes != first.objectBytes })
+   throw RemoteIntegrityException(CoreMessages.HISTORY_ENTRIES_WITH_THE_SAME_SNAPSHOT_ID_HAVE_DIFFERENT_CONTENTS_NONE_WAS_SELECTED_O.text())
+  copies.minWith(compareBy<AppendCommit> { it.id !in preferredIds }.thenBy { it.id })
+ }
+
+internal fun CommitGraph.snapshotCommit(snapshotId: String): AppendCommit? =
+ commits.values.filter { it.snapshot.id == snapshotId }.snapshotRepresentatives(tips).singleOrNull()
+
+internal fun AppendConflict.snapshotBranch(snapshotId: String): AppendBranch? {
+ val copies = branches.filter { it.snapshot.manifest.id == snapshotId }
+ val selected = copies.minByOrNull { it.commit.id } ?: return null
+ if (copies.any { it.snapshot.manifest != it.commit.snapshot ||
+     it.snapshot.manifest != selected.snapshot.manifest || !it.snapshot.zip.contentEquals(selected.snapshot.zip) })
+  throw RemoteIntegrityException(CoreMessages.BRANCHES_WITH_THE_SAME_SNAPSHOT_ID_HAVE_DIFFERENT_CONTENTS_NONE_WAS_SELECTED_OR_MERGE.text())
+ return selected
+}
+
+/** Accept only a verified linear series of semantic no-op snapshots/restores above a real baseline. */
+internal fun unchangedDescendantTip(graph: CommitGraph, baselineId: String?, hasPending: Boolean): AppendCommit? {
+ if (graph.verification != RemoteVerification.OBJECTS_VERIFIED) return null
+ if (hasPending || baselineId == null || graph.pending.isNotEmpty() || graph.commits.size > MAX_COMMITS) return null
+ if (graph.commits.any { (id, commit) -> id != commit.id || commit.parents.any { graph.resolveParentIds(it).isEmpty() } }) return null
+ val base = graph.commits[baselineId] ?: return null
+ val tip = graph.tips.singleOrNull()?.let(graph.commits::get) ?: return null
+ if (tip.id == base.id || base.snapshot.files.isEmpty()) return null
+ val seen = mutableSetOf<String>()
+ var current = tip
+ while (current.id != base.id) {
+  if (!seen.add(current.id) || current.parents.size != 1 || current.kind !in setOf("snapshot", "restore") ||
+   !sameBaselineSemantics(base.snapshot, current.snapshot)) return null
+  current = graph.commits[graph.parentIds(current).singleOrNull()] ?: return null
+ }
+ return tip
+}
+
+internal fun unchangedDescendantTip(comparison: OnboardingComparison): AppendCommit? {
+ if (comparison.verification != RemoteVerification.OBJECTS_VERIFIED) return null
+ if (comparison.kind !in setOf(OnboardingKind.IDENTICAL, OnboardingKind.DIFFERENT)) return null
+ val graph = comparison.graph ?: return null
+ return unchangedDescendantTip(graph, comparison.baselineId, comparison.retryablePending)
+}
+
+private fun sameBaselineSemantics(base: Manifest, candidate: Manifest): Boolean =
+ base.schema == candidate.schema && base.game == candidate.game && base.profile == candidate.profile &&
+ base.files == candidate.files && base.directoryMetadata == candidate.directoryMetadata &&
+ base.gamePackage == candidate.gamePackage && base.gameSource == candidate.gameSource &&
+ base.version == candidate.version && base.saveVersions == candidate.saveVersions

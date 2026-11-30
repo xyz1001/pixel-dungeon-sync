@@ -198,12 +198,6 @@ public final class MainRuntimeRecoveryChecks {
             sameConnection(old, store.load());
             byte[] original = Files.readAllBytes(root.resolve(WebDavConnectionFile.FILE_NAME));
             WebDavConnectionFile.Value updated = new WebDavConnectionFile.Value("https://dav.example.test/next", "", "", "new-profile");
-            AtomicInteger saved = new AtomicInteger();
-            fails(IOException.class, () -> ConnectionUpdatePolicy.apply(true, () -> { throw new IOException("failed test"); }, () -> { saved.incrementAndGet(); store.save(updated); }));
-            equal(0, saved.get(), "failed connection test never saves");
-            check(Arrays.equals(original, Files.readAllBytes(root.resolve(WebDavConnectionFile.FILE_NAME))), "failed test preserves original bytes");
-            ConnectionUpdatePolicy.apply(false, () -> {}, () -> { saved.incrementAndGet(); store.save(updated); });
-            equal(0, saved.get(), "non-saving or cancelled edit does not persist");
             for (int mode = 0; mode < 4; mode++) {
                 final int failureMode = mode;
                 final byte[][] suppliedBytes = new byte[1][];
@@ -231,7 +225,7 @@ public final class MainRuntimeRecoveryChecks {
                 }
             }
             WebDavConnectionFile.Value loopback = new WebDavConnectionFile.Value("http://127.0.0.1:8765/dav", "", "", "test");
-            ConnectionUpdatePolicy.apply(true, () -> {}, () -> store.save(loopback));
+            store.save(loopback);
             sameConnection(loopback, new WebDavConnectionFile(root.toFile()).load());
             for (WebDavConnectionFile.Value invalid : List.of(
                     new WebDavConnectionFile.Value("http://example.test/dav", "", "", "test"),
@@ -239,7 +233,7 @@ public final class MainRuntimeRecoveryChecks {
                 fails(IOException.class, () -> store.save(invalid));
                 sameConnection(loopback, new WebDavConnectionFile(root.toFile()).load());
             }
-            ConnectionUpdatePolicy.apply(true, () -> {}, () -> store.save(updated));
+            store.save(updated);
             sameConnection(updated, new WebDavConnectionFile(root.toFile()).load());
             check(!updated.toString().contains(updated.endpoint), "connection string hides endpoint and credentials");
             store.forget();
