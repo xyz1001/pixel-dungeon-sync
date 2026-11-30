@@ -1,5 +1,7 @@
 # Bounded save-layout diagnostics
 
+This describes the legacy bridge's file-name policy. Current builds use [whole-tree save sync](FULL_SAVE_TREE.md) instead and do not classify files by their game-specific names.
+
 The authenticated bridge `inspect` response can succeed (`ok=true`) while save transfer is blocked (`transferReady=false`). The main app preserves the optional layout metadata in the resulting `SAVE_READINESS` failure, so the existing copy-diagnostic action can report the unsupported layout without reading or exporting its files.
 
 ## Protocol extension
