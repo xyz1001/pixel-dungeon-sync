@@ -1927,7 +1927,6 @@ public final class MainActivity extends ComponentActivity implements SharedConne
                     case CHECK_EXTERNAL_INSTALL: checkExternalInstallation(); break;
                     case CANCEL_INSTALLATION: m96x62f97958(); break;
                     case CHECK_EXPIRED_REQUEST: m100xdbe735b1(); break;
-                    case CLEAN_LEGACY_REQUEST: confirmObsoleteLegacyCleanup(); break;
                     case OPEN_INSTALL_SETTINGS: m102xc6db8233(); break;
                     case RESCAN: refreshReadiness(); break;
                     case COPY_DIAGNOSTICS: break;
@@ -2049,14 +2048,6 @@ public final class MainActivity extends ComponentActivity implements SharedConne
                 MainActivity.this.m94x78052cd6(obj);
             }
         });
-    }
-
-    private void confirmObsoleteLegacyCleanup() {
-        confirm(HAVE_YOU_CANCELED_THE_LEGACY_SYSTEM_61.text(),
-                FIRST_TAP_CANCEL_AND_CLOSE_THE_62.text(),
-                CANCELED_AND_CLOSED_CHECK_AND_CLEAN_63.text(), () -> work(DiagnosticAction.INSTALL, CHECKING_AND_CLEARING_THE_LEGACY_REQUEST_64.text(),
-                        () -> { this.installer.cancelObsoleteLegacyRequest(true); return null; },
-                        ignored -> refreshReadiness()));
     }
 
     /* renamed from: lambda$renderDiscovery$23$io-github-xyz1001-pdsync-android-MainActivity, reason: not valid java name */
@@ -2530,7 +2521,7 @@ public final class MainActivity extends ComponentActivity implements SharedConne
         sb.append("\n");
         sb.append(GAME_APK_S_90.text(preparedPair.gameApks.size(), preparedPair.protectedEntryCount));
         sb.append(InstallationReadiness.packageDescription(this.readinessState.game));
-        sb.append(preparedPair.embeddedBridge() ? NSAVE_BRIDGE_BUILT_INTO_THE_GAME_92.text() : NLEGACY_PREPARATION_RECORD_PREPARE_THE_GAME_93.text());
+        sb.append(NSAVE_BRIDGE_BUILT_INTO_THE_GAME_92.text());
         sb.append(NSYNC_SPACE_94.text());
         sb.append(SyncRuntime.gameIdentity(this, preparedPair).getNamespace());
         return sb.toString();
@@ -2575,8 +2566,7 @@ public final class MainActivity extends ComponentActivity implements SharedConne
             throw new IOException(THE_INSTALLATION_TARGET_HAS_CHANGED_AUTOMATIC_97.text());
         installNext.name = this.installer.nextPackage(installNext.pair);
         if (installNext.name != null) {
-            installNext.externalInstaller = installNext.pair.embeddedBridge()
-                    && !installNext.pair.helperOnlyUpgrade && installNext.pair.gameApks.size() == 1;
+            installNext.externalInstaller = installNext.pair.embeddedBridge() && installNext.pair.gameApks.size() == 1;
             if (installNext.externalInstaller) return installNext; // Honor the default APK handler before creating any session.
             installNext.uninstall = installNext.pair.gameStrategy == GamePreparationService.InstallStrategy.REQUIRES_UNINSTALL;
             if (installNext.uninstall) {
@@ -4290,7 +4280,6 @@ public final class MainActivity extends ComponentActivity implements SharedConne
     static final class OperationOutcome {
         String refreshFailure;
         DiagnosticFailure refreshDiagnosticFailure = DiagnosticFailure.NONE;
-        boolean requiresBridgeUpgrade;
         boolean stale;
         OperationReceipt receipt;
         AndroidSyncFacade.OperationResult result;
@@ -4416,12 +4405,6 @@ public final class MainActivity extends ComponentActivity implements SharedConne
         operationOutcome.result = (AndroidSyncFacade.OperationResult) task.run();
         DiagnosticLog.record(DiagnosticStage.VERIFY, operationOutcome.result.isConflict() ? DiagnosticResult.CONFLICT
                 : operationOutcome.result.isPending() ? DiagnosticResult.PENDING : DiagnosticResult.SUCCEEDED);
-        GamePreparationService.PreparedPair preparedPair = this.prepared;
-        if (preparedPair != null && InstallProgressPolicy.requiresRebindAfterLegacyRecovery(preparedPair.legacyUnboundHelper, hasAnyRestoreJournal())) {
-            operationOutcome.requiresBridgeUpgrade = true;
-            SyncRuntime.setOnboardingProgress(this, this.connection, OnboardingProgress.PENDING);
-            return operationOutcome;
-        }
         try {
             if (!readyForSaves() || this.readinessState.restorePending) {
                 readInstallationReadiness();
@@ -4471,19 +4454,6 @@ public final class MainActivity extends ComponentActivity implements SharedConne
     /* renamed from: lambda$operation$86$io-github-xyz1001-pdsync-android-MainActivity, reason: not valid java name */
     /* synthetic */ void m55x8211a061(String str, OperationOutcome operationOutcome) throws Exception {
         if (!applyOperationReceipt(operationOutcome)) return;
-        if (operationOutcome.requiresBridgeUpgrade) {
-            this.facade = null;
-            this.inspection = null;
-            this.history = null;
-            this.cloudVerified = false;
-            this.readinessState = InstallationReadiness.checking(this.prepared != null, this.installer.hasActiveRequest());
-            this.progress = OnboardingProgress.PENDING;
-            this.onboardingActive = true;
-            this.page = SyncPage.DISCOVERY;
-            this.notice = str + LEGACY_RESTORE_RECORDS_HANDLED_PREPARE_THE_171.text();
-            this.details = EXISTING_HISTORY_AND_PENDING_UPLOADS_ARE_172.text();
-            return;
-        }
         OnboardingProgress onboardingProgress = SyncRuntime.onboardingProgress(this, this.connection);
         this.progress = onboardingProgress;
         if (onboardingProgress == OnboardingProgress.COMPLETE) {
@@ -4733,7 +4703,7 @@ public final class MainActivity extends ComponentActivity implements SharedConne
 
     /** Concise observed status only. Root selection alone is never displayed as verified access. */
     private String settingsAccessStatus() {
-        String mode = this.rootGame != null ? "Root" : this.readinessState.embeddedBridge ? BUILT_IN_SAVE_BRIDGE_219.text() : LEGACY_SAVE_BRIDGE_220.text();
+        String mode = this.rootGame != null ? "Root" : BUILT_IN_SAVE_BRIDGE_219.text();
         String state;
         if (this.installer.hasActiveRequest()) state = WAITING_FOR_SYSTEM_CONFIRMATION_221.text();
         else if (restoreNeedsAttention()) state = RECOVERY_CHECK_NEEDED_222.text();

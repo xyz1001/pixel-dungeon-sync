@@ -71,21 +71,17 @@ public final class BridgeClient implements GameAccessBackend {
     private String sourceHash() { return installedSelection == null ? selected.sourceApkSetSha256 : installedSelection.sourceApkSetSha256; }
     private String authority() { return installedSelection == null ? selected.authority : installedSelection.authority; }
     private String runtimeVersion() { return installedSelection == null ? selected.bridgeRuntimeVersion : installedSelection.bridgeRuntimeVersion; }
-    private boolean embedded() { return installedSelection != null || selected.embeddedBridge(); }
-    private boolean legacyUnbound() { return installedSelection == null && selected.legacyUnboundHelper; }
-    private String providerPackage() { return embedded() ? gamePackage() : selected.helperPackage; }
-    private boolean requireTrust(boolean accessOnly) throws Exception {
+    private void requireTrust(boolean accessOnly) throws Exception {
         if (installedSelection != null) {
             InstalledBridgeResolver.requireUnchanged(context, installedSelection);
-            return false;
+            return;
         }
-        return accessOnly ? PackageTrust.requireBridgeForAccess(context, selected)
-                : PackageTrust.requireBridgeForExchange(context, selected, selected.signingCertificateSha256);
+        if (accessOnly) PackageTrust.requireBridgeForAccess(context, selected);
+        else PackageTrust.requireBridgeForExchange(context, selected, selected.signingCertificateSha256);
     }
 
     /** First-page handshake only. An old runtime must be updated; inspect is never a fallback. */
     public String authenticateAccess() {
-        if (!embedded()) throw upgradeRequired(null);
         try {
             InstalledBridgeBinding binding = installedSelection == null
                     ? InstalledBridgeResolver.resolve(context, selected.gamePackage) : installedSelection;
@@ -177,8 +173,7 @@ public final class BridgeClient implements GameAccessBackend {
     private Bundle exchange(final String operation, final Bundle extras) throws Exception {
         if (homeIdentity != null && ("restore".equals(operation) || "recover".equals(operation)))
             homeIdentity.requireNoReadScope();
-        final boolean legacy;
-        try { legacy = requireTrust("authenticate".equals(operation)); }
+        try { requireTrust("authenticate".equals(operation)); }
         catch (Failure error) { throw error; }
         catch (Exception error) { throw new Failure(BridgeDiagnostics.Stage.PACKAGE_TRUST, "PACKAGE_TRUST_FAILED", AndroidMessages.BRIDGE_CLIENT_05.text(), error); }
         BridgeDiagnostics.ProviderSnapshot before = snapshotProvider();
@@ -196,15 +191,14 @@ public final class BridgeClient implements GameAccessBackend {
             if(reply==null || reply.getInt("apiVersion",-1)!=1)
                 throw new Failure(BridgeDiagnostics.Stage.PROTOCOL_REPLY,"INVALID_PROTOCOL",AndroidMessages.BRIDGE_CLIENT_06.text(),null);
             try {
-                if(legacy!=requireTrust("authenticate".equals(operation)))
-                    throw new Failure(BridgeDiagnostics.Stage.PACKAGE_TRUST,"RECOVERY_IDENTITY_CHANGED",AndroidMessages.BRIDGE_CLIENT_07.text(),null);
+                requireTrust("authenticate".equals(operation));
             } catch(Failure error) { throw error; }
             catch(Exception error) { throw new Failure(BridgeDiagnostics.Stage.PACKAGE_TRUST,"PACKAGE_TRUST_CHANGED",AndroidMessages.BRIDGE_CLIENT_08.text(),error); }
-            if(reply.getBoolean("ok",false) && (!replyIdentityMatches(reply,"gamePackage",gamePackage(),legacy)
-                    || !replyIdentityMatches(reply,"originIdentity",originIdentity(),legacy)
-                    || !replyIdentityMatches(reply,"sourceApkSetSha256",sourceHash(),legacy)))
+            if(reply.getBoolean("ok",false) && (!replyIdentityMatches(reply,"gamePackage",gamePackage())
+                    || !replyIdentityMatches(reply,"originIdentity",originIdentity())
+                    || !replyIdentityMatches(reply,"sourceApkSetSha256",sourceHash())))
                 throw new Failure(BridgeDiagnostics.Stage.PROTOCOL_REPLY,"REPLY_IDENTITY_MISMATCH",AndroidMessages.BRIDGE_CLIENT_09.text(),null);
-            if(reply.getBoolean("ok",false) && embedded()
+            if(reply.getBoolean("ok",false)
                     && (!"embedded-v1".equals(reply.getString("bridgeMode"))
                         || !runtimeVersion().equals(reply.getString("bridgeRuntimeVersion"))
                         || !gamePackage().equals(reply.getString("providerPackage"))
@@ -272,8 +266,8 @@ public final class BridgeClient implements GameAccessBackend {
     private BridgeDiagnostics.ProviderSnapshot snapshotProvider() {
         try {
             boolean permission=context.checkSelfPermission("io.github.xyz1001.pdsync.android.ACCESS_BRIDGE")==android.content.pm.PackageManager.PERMISSION_GRANTED;
-            String host=providerPackage();
-            String process=embedded()?host+":pdsync_bridge":host;
+            String host=gamePackage();
+            String process=host+":pdsync_bridge";
             ProviderInfo provider=context.getPackageManager().resolveContentProvider(authority(),0);
             if(provider==null) return new BridgeDiagnostics.ProviderSnapshot(BridgeDiagnostics.SnapshotStatus.NOT_FOUND,permission,false,false,false,false,false,false,false,false,false,false,false);
             ApplicationInfo app=provider.applicationInfo;
@@ -287,8 +281,8 @@ public final class BridgeClient implements GameAccessBackend {
         }
     }
 
-    private static boolean replyIdentityMatches(Bundle bundle, String str, String str2, boolean z) {
-        return !bundle.containsKey(str) ? z : str2.equals(bundle.getString(str));
+    private static boolean replyIdentityMatches(Bundle bundle, String key, String expected) {
+        return expected.equals(bundle.getString(key));
     }
 
     private Bundle call(String str, Bundle bundle) throws Exception {
@@ -345,7 +339,7 @@ public final class BridgeClient implements GameAccessBackend {
 
     @Override
     public Mode mode() {
-        return embedded() ? Mode.EMBEDDED_BRIDGE : Mode.LEGACY_HELPER_BRIDGE;
+        return Mode.EMBEDDED_BRIDGE;
     }
 
     @Override
@@ -363,7 +357,7 @@ public final class BridgeClient implements GameAccessBackend {
         try {
             if (!supportsWholeSaveTree()) throw upgradeRequired(null);
             Bundle bundleCall = call("inspect", null);
-            if (!legacyUnbound() && (!bundleCall.containsKey("firstLaunchNeeded") || !bundleCall.containsKey("transferReady"))) {
+            if (!bundleCall.containsKey("firstLaunchNeeded") || !bundleCall.containsKey("transferReady")) {
                 throw new Failure(BridgeDiagnostics.Stage.PROTOCOL_REPLY, "READINESS_FIELDS_MISSING", AndroidMessages.BRIDGE_CLIENT_22.text(), null);
             }
             String strFailureCode = BridgeReadiness.failureCode(bundleCall.getBoolean("ready", false), bundleCall.getBoolean("firstLaunchNeeded", false), bundleCall.containsKey("transferReady") ? Boolean.valueOf(bundleCall.getBoolean("transferReady", false)) : null);
@@ -374,7 +368,7 @@ public final class BridgeClient implements GameAccessBackend {
             }
             pdsync.DiagnosticLog.record(pdsync.DiagnosticStage.READINESS, pdsync.DiagnosticResult.SUCCEEDED,
                     pdsync.DiagnosticFailure.NONE, AndroidDiagnosticLogging.layoutDetails(
-                            embedded() ? "EMBEDDED_BRIDGE" : "LEGACY_HELPER_BRIDGE",
+                            "EMBEDDED_BRIDGE",
                             BridgeSaveLayout.fromReply(bundleCall)));
             return AndroidMessages.BRIDGE_CLIENT_23.text();
         } catch (Failure e) {
@@ -398,7 +392,7 @@ public final class BridgeClient implements GameAccessBackend {
     @Override // pdsync.android.app.AndroidGameBridge
     public AndroidGameTarget targetGame() {
         try {
-            boolean zRequireBridgeForExchange = requireTrust(false);
+            requireTrust(false);
             PackageInfo packageInfoInstalled = PackageTrust.installed(this.context, gamePackage());
             String strApkSetSha256 = homeIdentity == null
                     ? PackageTrust.apkSetSha256(PackageTrust.installedApks(packageInfoInstalled))
@@ -408,9 +402,6 @@ public final class BridgeClient implements GameAccessBackend {
             }
             if (installedSelection != null) InstalledBridgeResolver.requireUnchanged(context, installedSelection);
             String string = (packageInfoInstalled.versionName == null || packageInfoInstalled.versionName.trim().isEmpty()) ? Long.toString(PackageTrust.versionCode(packageInfoInstalled)) : packageInfoInstalled.versionName;
-            if (zRequireBridgeForExchange && !PackageTrust.legacyRecoveryMarkerPresent(this.context.getFilesDir())) {
-                throw new Failure(BridgeDiagnostics.Stage.TARGET_IDENTITY, "LEGACY_RECOVERY_ENDED", AndroidMessages.BRIDGE_CLIENT_29.text(), null);
-            }
             return new AndroidGameTarget(this.identity, string, PackageTrust.versionCode(packageInfoInstalled), strApkSetSha256, sourceHash());
         } catch (Failure e) {
             if (homeIdentity != null) homeIdentity.invalidate();
@@ -464,7 +455,6 @@ public final class BridgeClient implements GameAccessBackend {
     @Override
     public boolean supportsWholeSaveTree() {
         try {
-            if (!embedded()) return false;
             Bundle reply=call("authenticate", null);
             try {
                 return wholeSaveTreeCompatible(reply);
@@ -593,10 +583,6 @@ public final class BridgeClient implements GameAccessBackend {
 
     /** The installed runtime, rather than the bundled DEX or a version label, grants this capability. */
     private boolean supportsCapability(DiagnosticCapability capability) throws Exception {
-        if (!embedded()) {
-            DiagnosticCapabilities.record(capability, DiagnosticCapabilityState.NOT_EMBEDDED);
-            return false;
-        }
         try {
             Bundle reply;
             try { reply = call("authenticate", null); }

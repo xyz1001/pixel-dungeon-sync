@@ -85,7 +85,6 @@ class SelectedApkActionExecution(unittest.TestCase):
                 match = re.search(pattern, methods)
                 self.assertIsNotNone(match)
                 self.assertIn('embeddedBridge()', match.group(2))
-                self.assertIn('helperOnlyUpgrade', match.group(2))
                 self.assertIn('gameApks.size()', match.group(2))
                 methods = re.sub(pattern, r'\1SystemConfirmationToken.installerPositivelyDisabled(this);', methods, count=1)
             diagnostics = (SRC / 'prepare/PreparationDiagnostics.java').read_text()

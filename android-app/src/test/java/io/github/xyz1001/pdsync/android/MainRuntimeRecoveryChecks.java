@@ -41,10 +41,7 @@ public final class MainRuntimeRecoveryChecks {
         packageTrust();
         connectionPersistence();
         connectionProviderMetadata();
-        officialRootMigration();
-        officialMigrationCannotOverwriteLaterSave();
         endpointPolicy();
-        legacyConnection();
         autoSyncPolicy();
         installConfirmation();
         System.out.println("Main runtime host regression checks passed: " + assertions + " assertions.");
@@ -190,7 +187,6 @@ public final class MainRuntimeRecoveryChecks {
             WebDavConnectionFile store = new WebDavConnectionFile(root.toFile());
             check(!store.exists(), "absent configuration reported absent");
             equal(null, store.load(), "absent configuration loads as null, not corrupt");
-            equal(null, store.loadOrMigrate(() -> null), "absent legacy configuration is not an error");
             WebDavConnectionFile.Value old = new WebDavConnectionFile.Value("https://dav.example.test/path", "old-user", "old-password", "profile",
                     WebDavConnectionFile.Value.PROVIDER_OFFICIAL);
             store.save(old);
@@ -238,8 +234,6 @@ public final class MainRuntimeRecoveryChecks {
             check(!updated.toString().contains(updated.endpoint), "connection string hides endpoint and credentials");
             store.forget();
             equal(null, store.load(), "forget removes saved config");
-            sameConnection(old, store.loadOrMigrate(() -> old));
-            sameConnection(old, store.loadOrMigrate(() -> { throw new AssertionError("new file takes precedence"); }));
 
             Path config = root.resolve(WebDavConnectionFile.FILE_NAME);
             byte[][] malformed = {
@@ -251,7 +245,7 @@ public final class MainRuntimeRecoveryChecks {
             };
             for (byte[] invalid : malformed) {
                 Files.write(config, invalid);
-                fails(IOException.class, () -> store.loadOrMigrate(() -> { throw new AssertionError("corrupt current file must not silently migrate"); }));
+                fails(IOException.class, store::load);
                 check(Arrays.equals(invalid, Files.readAllBytes(config)), "invalid configuration preserved for recovery");
             }
             Files.delete(config);
@@ -313,9 +307,9 @@ public final class MainRuntimeRecoveryChecks {
                     new WebDavConnectionFile.Value(custom.endpoint, custom.username, custom.password, custom.profile, null).provider,
                     "null provider defaults to custom");
             store.forget();
-            sameConnection(custom, store.loadOrMigrate(() -> custom));
+            store.save(custom);
             sameConnection(custom, new WebDavConnectionFile(root.toFile()).load());
-            check(Files.readString(config).contains("provider=custom"), "legacy four-field migration persists custom metadata");
+            check(Files.readString(config).contains("provider=custom"), "custom metadata persisted");
 
             for (String provider : new String[]{WebDavConnectionFile.Value.PROVIDER_CUSTOM, WebDavConnectionFile.Value.PROVIDER_OFFICIAL}) {
                 fails(IOException.class, () -> new WebDavConnectionFile.Value("http://example.test", "user", "password", "profile", provider).validate());
@@ -323,105 +317,6 @@ public final class MainRuntimeRecoveryChecks {
             }
         } finally { deleteTree(root); }
     }
-    static void officialRootMigration() throws Exception {
-        Path root = Files.createTempDirectory("pdsync-official-root-check-");
-        try {
-            Path config = root.resolve(WebDavConnectionFile.FILE_NAME);
-            String old = WebDavConnectionFile.LEGACY_OFFICIAL_ENDPOINT;
-            String current = WebDavConnectionFile.OFFICIAL_ROOT_ENDPOINT;
-            String fields = "version=1\nendpoint=" + old + "\nusername=synthetic\npassword=test-only\nprofile=hero\nextraSetting=preserve-me\n";
-            WebDavConnectionFile store = new WebDavConnectionFile(root.toFile());
-            for (String provider : new String[]{"", "provider=custom\n", "provider=OFFICIAL\n", "provider=official \n"}) {
-                String original = fields + provider;
-                Files.writeString(config, original);
-                WebDavConnectionFile.Value value = store.load();
-                equal(old, value.endpoint, "unmarked and custom old URL remain unchanged");
-                equal(original, Files.readString(config), "unmarked and custom settings retain exact bytes");
-                check(!value.retainsLegacyOfficialScope(), "custom source never receives an alias");
-            }
-            for (String endpoint : new String[]{old + "child/", "https://other.invalid/dav/", "https://webdav.xyz1001.top/dav", old + " "}) {
-                String original = fields.replace(old, endpoint) + "provider=official\n";
-                Files.writeString(config, original); store.load();
-                equal(original, Files.readString(config), "nearby or other official-marked endpoint is not migrated");
-            }
-            String original = fields + "provider=official\n";
-            for (boolean failReplace : new boolean[]{false, true}) {
-                Files.writeString(config, original);
-                WebDavConnectionFile broken = new WebDavConnectionFile(root.toFile(), new WebDavConnectionFile.FileWriter() {
-                    public void writeAndSync(Path path, byte[] bytes) throws IOException {
-                        if (!failReplace) throw new IOException("Synthetic write failure");
-                        WebDavConnectionFile.SYSTEM_WRITER.writeAndSync(path, bytes);
-                    }
-                    public void replace(Path from, Path to) throws IOException { throw new IOException("Synthetic replace failure"); }
-                });
-                fails(IOException.class, broken::load);
-                equal(original, Files.readString(config), "failed migration retains original record exactly");
-                try (java.util.stream.Stream<Path> files = Files.list(root)) {
-                    equal(1L, files.count(), "failed migration cleans temporary record");
-                }
-            }
-            WebDavConnectionFile.Value migrated = store.load();
-            equal(current, migrated.endpoint, "official exact old endpoint migrates to root");
-            equal(old, migrated.stateEndpoint(), "official root keeps original local identity");
-            equal("synthetic", migrated.username, "username preserved");
-            equal("test-only", migrated.password, "password preserved");
-            equal("hero", migrated.profile, "profile and namespace are not reset");
-            java.util.Properties saved = new java.util.Properties();
-            saved.load(new java.io.StringReader(Files.readString(config)));
-            equal("preserve-me", saved.getProperty("extraSetting"), "unrelated saved settings preserved");
-            byte[] once = Files.readAllBytes(config); sameConnection(migrated, store.load());
-            check(Arrays.equals(once, Files.readAllBytes(config)), "migration is idempotent");
-            WebDavConnectionFile.Value relogin = new WebDavConnectionFile.Value(current, "synthetic", "new-test-only", "hero", "official");
-            store.save(relogin);
-            equal(old, store.load().stateEndpoint(), "official relogin/save naturally preserves local identity");
-            WebDavConnectionFile.Value custom = new WebDavConnectionFile.Value(current, "synthetic", "test-only", "hero");
-            store.save(custom); byte[] customBytes = Files.readAllBytes(config);
-            equal(current, store.load().stateEndpoint(), "custom root does not inherit official local identity");
-            check(Arrays.equals(customBytes, Files.readAllBytes(config)), "custom root settings retain exact bytes");
-        } finally { deleteTree(root); }
-    }
-
-    static void officialMigrationCannotOverwriteLaterSave() throws Exception {
-        Path root = Files.createTempDirectory("pdsync-migration-race-");
-        java.util.concurrent.CountDownLatch migrationWriting = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch releaseMigration = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch saveStarted = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
-        Thread migration = null, save = null;
-        try {
-            Files.writeString(root.resolve(WebDavConnectionFile.FILE_NAME), "version=1\nendpoint="
-                    + WebDavConnectionFile.LEGACY_OFFICIAL_ENDPOINT
-                    + "\nusername=old-user\npassword=test-only\nprofile=hero\nprovider=official\n");
-            WebDavConnectionFile reader = new WebDavConnectionFile(root.toFile(), new WebDavConnectionFile.FileWriter() {
-                public void writeAndSync(Path path, byte[] bytes) throws IOException {
-                    WebDavConnectionFile.SYSTEM_WRITER.writeAndSync(path, bytes);
-                    migrationWriting.countDown();
-                    try {
-                        if (!releaseMigration.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new IOException("Synthetic latch timed out");
-                    } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
-                }
-                public void replace(Path from, Path to) throws IOException { WebDavConnectionFile.SYSTEM_WRITER.replace(from, to); }
-            });
-            WebDavConnectionFile writer = new WebDavConnectionFile(root.toFile());
-            WebDavConnectionFile.Value updated = new WebDavConnectionFile.Value("https://custom.invalid/", "new-user", "test-only", "other");
-            migration = new Thread(() -> { try { reader.load(); } catch (Throwable e) { failure.set(e); } });
-            migration.start(); check(migrationWriting.await(5, java.util.concurrent.TimeUnit.SECONDS), "migration reaches write barrier");
-            save = new Thread(() -> { saveStarted.countDown(); try { writer.save(updated); } catch (Throwable e) { failure.set(e); } });
-            save.start(); check(saveStarted.await(5, java.util.concurrent.TimeUnit.SECONDS), "later save starts on another store instance");
-            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-            while (save.isAlive() && save.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.yield();
-            check(save.getState() == Thread.State.BLOCKED, "later save serializes behind in-flight migration");
-            releaseMigration.countDown(); migration.join(5000); save.join(5000);
-            check(!migration.isAlive() && !save.isAlive(), "serialized migration and save finish");
-            raise(failure.get()); sameConnection(updated, new WebDavConnectionFile(root.toFile()).load());
-        } finally {
-            releaseMigration.countDown();
-            if (migration != null) migration.join(5000);
-            if (save != null) save.join(5000);
-            deleteTree(root);
-        }
-    }
-
     static void deleteTree(Path root) throws Exception {
         try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
             for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
@@ -440,50 +335,6 @@ public final class MainRuntimeRecoveryChecks {
         fails(IOException.class, () -> ConnectionEndpointPolicy.validate("https://example.test", "", "secret\nheader"));
         fails(IOException.class, () -> new WebDavConnectionFile.Value("https://example.test", "", "", "../bad").validate());
     }
-
-    static void legacyConnection() throws Exception {
-        Path root = Files.createTempDirectory("pdsync-legacy-check-");
-        Path old = root.resolve("webdav.enc");
-        javax.crypto.SecretKey key = new javax.crypto.spec.SecretKeySpec(new byte[16], "AES"); // Synthetic test input only.
-        try {
-            equal(null, LegacyWebDavConnectionFile.read(old.toFile(), () -> key), "missing legacy file is normal");
-            Files.write(root.resolve("webdav.enc.new"), new byte[]{1});
-            fails(IOException.class, () -> LegacyWebDavConnectionFile.read(old.toFile(), () -> key));
-            check(Files.exists(root.resolve("webdav.enc.new")), "interrupted legacy write preserved");
-            Files.delete(root.resolve("webdav.enc.new"));
-            byte[] plain = "synthetic-test-value".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            byte[] iv = new byte[12];
-            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key, new javax.crypto.spec.GCMParameterSpec(128, iv));
-            cipher.updateAAD("pdsync:main:webdav:v1".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            byte[] encrypted = cipher.doFinal(plain);
-            try (java.io.DataOutputStream output = new java.io.DataOutputStream(Files.newOutputStream(old))) {
-                output.writeInt(1); output.writeInt(iv.length); output.write(iv); output.writeInt(encrypted.length); output.write(encrypted);
-            }
-            byte[] valid = Files.readAllBytes(old);
-            check(Arrays.equals(plain, LegacyWebDavConnectionFile.read(old.toFile(), () -> key)), "legacy AES-GCM round trip");
-            Files.copy(old, root.resolve("webdav.enc.bak"));
-            Files.write(old, new byte[]{0});
-            check(Arrays.equals(plain, LegacyWebDavConnectionFile.read(old.toFile(), () -> key)), "AtomicFile backup has precedence");
-            Files.delete(root.resolve("webdav.enc.bak"));
-            Files.write(old, valid);
-            fails(IOException.class, () -> LegacyWebDavConnectionFile.read(old.toFile(), () -> { throw new IOException("missing key"); }));
-            check(Arrays.equals(valid, Files.readAllBytes(old)), "failed decryption does not destroy original");
-            byte[] trailing = Arrays.copyOf(valid, valid.length + 1);
-            Files.write(old, trailing);
-            fails(IOException.class, () -> LegacyWebDavConnectionFile.read(old.toFile(), () -> key));
-            Files.write(old, new byte[]{0});
-            long descriptorsBefore = descriptorCount();
-            for (int i = 0; i < 64; i++) fails(IOException.class, () -> LegacyWebDavConnectionFile.read(old.toFile(), () -> key));
-            long descriptorsAfter = descriptorCount();
-            if (descriptorsBefore >= 0 && descriptorsAfter >= 0) check(descriptorsAfter <= descriptorsBefore + 2, "invalid legacy reads close descriptors on failure");
-        } finally { deleteTree(root); }
-    }
-    static long descriptorCount() throws Exception {
-        if (!Files.isDirectory(Path.of("/proc/self/fd"))) return -1;
-        try (java.util.stream.Stream<Path> paths = Files.list(Path.of("/proc/self/fd"))) { return paths.count(); }
-    }
-
 
     static void autoSyncPolicy() throws Exception {
         AutoSyncPolicy waiting = new AutoSyncPolicy(1000, false);
@@ -532,22 +383,12 @@ public final class MainRuntimeRecoveryChecks {
     static void installConfirmation() throws Exception {
         for (boolean first : new boolean[]{false,true}) for (boolean second : new boolean[]{false,true}) {
             equal(first && !second, InstallProgressPolicy.mayResetExpiredConfirmation(first, second), "reset needs user acknowledgement and expired token");
-            equal(first && !second, InstallProgressPolicy.requiresRebindAfterLegacyRecovery(first, second), "legacy recovery completion requires rebind");
             equal(!first || second, InstallProgressPolicy.uninstallSettled(first, second), "still-installed package needs terminal result");
         }
-        for (boolean closed : new boolean[]{false,true}) for (boolean embedded : new boolean[]{false,true})
-                for (boolean target : new boolean[]{false,true}) for (boolean uninstall : new boolean[]{false,true})
-                for (boolean unchanged : new boolean[]{false,true}) {
-            equal(closed && !embedded && target && (!uninstall || unchanged),
-                    InstallProgressPolicy.mayCancelObsoleteLegacy(closed, embedded, target, uninstall, unchanged),
-                    "legacy cleanup requires explicit closed-dialog confirmation, exact target and original uninstall identity");
-        }
-        check(InstallProgressPolicy.cleanupTargetMatches(false,"game","helper","game"),"legacy game cleanup target accepted");
-        check(InstallProgressPolicy.cleanupTargetMatches(false,"game","helper","helper"),"legacy helper cleanup target accepted without install permission");
-        check(!InstallProgressPolicy.cleanupTargetMatches(true,"game","helper","helper"),"embedded receipt cannot authorize helper cleanup");
-        check(InstallProgressPolicy.cleanupTargetMatches(true,"game",null,"game"),"embedded game cleanup accepted");
+        check(InstallProgressPolicy.cleanupTargetMatches("game","game"),"embedded game cleanup accepted");
+        check(!InstallProgressPolicy.cleanupTargetMatches("game","helper"),"embedded receipt cannot authorize helper cleanup");
         for (String rejectedTarget : new String[]{null,"","other"})
-            check(!InstallProgressPolicy.cleanupTargetMatches(false,"game","helper",rejectedTarget),"unrelated or missing cleanup target rejected");
+            check(!InstallProgressPolicy.cleanupTargetMatches("game",rejectedTarget),"unrelated or missing cleanup target rejected");
         for (boolean uninstall : new boolean[]{false,true}) {
             check(!InstallProgressPolicy.acceptsCallback(uninstall,7,7,null,null), "empty request cannot receive callback");
             check(!InstallProgressPolicy.acceptsCallback(uninstall,7,7,"", ""), "empty nonce rejected");

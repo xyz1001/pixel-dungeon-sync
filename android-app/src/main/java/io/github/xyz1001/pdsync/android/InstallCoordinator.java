@@ -270,13 +270,6 @@ public final class InstallCoordinator {
         persist(prefs.edit().putString("automaticConfirmationAttemptedNonce", requestNonce()));
     }
 
-    public boolean hasObsoleteLegacyRequest(GamePreparationService.PreparedPair pair) {
-        String operation = this.prefs.getString("operation", "");
-        return hasActiveRequest() && pair != null && !pair.embeddedBridge()
-                && ("install".equals(operation) || "uninstall".equals(operation))
-                && InstallProgressPolicy.cleanupTargetMatches(false, pair.gamePackage, pair.helperPackage, pendingPackage());
-    }
-
     public String lastResultMessage() {
         return prefs.getBoolean("installedVerified", false) ? AndroidMessages.INSTALL_COORDINATOR_23.text() : AndroidMessages.INSTALL_COORDINATOR_24.text();
     }
@@ -343,7 +336,7 @@ public final class InstallCoordinator {
     }
 
     private static void requireEmbedded(GamePreparationService.PreparedPair pair) throws IOException {
-        if (pair == null || !pair.embeddedBridge() || pair.helperOnlyUpgrade)
+        if (pair == null || !pair.embeddedBridge())
             throw new IOException(AndroidMessages.INSTALL_COORDINATOR_30.text());
     }
 
@@ -366,7 +359,7 @@ public final class InstallCoordinator {
         GamePreparationService.PreparedPair pair = this.preparation.reloadPrepared();
         if (pair == null) throw new IOException(AndroidMessages.INSTALL_COORDINATOR_32.text());
         this.preparation.validatePrepared(pair);
-        if (!InstallProgressPolicy.cleanupTargetMatches(pair.embeddedBridge(), pair.gamePackage, pair.helperPackage, pendingPackage()))
+        if (!InstallProgressPolicy.cleanupTargetMatches(pair.gamePackage, pendingPackage()))
             throw new IOException(AndroidMessages.INSTALL_COORDINATOR_33.text());
         return pair;
     }
@@ -609,41 +602,9 @@ public final class InstallCoordinator {
                         installer.abandonSession(session);
                     }
                 }
-            clearCleanupCheckpoint(cleanupPair.embeddedBridge()
-                    ? AndroidMessages.INSTALL_COORDINATOR_58.text()
-                    : AndroidMessages.INSTALL_COORDINATOR_59.text());
+            clearCleanupCheckpoint(AndroidMessages.INSTALL_COORDINATOR_58.text());
             }
         }
-    }
-
-    /** Explicit cancellation of obsolete flows; never replays a legacy PendingIntent. */
-    public void cancelObsoleteLegacyRequest(boolean dialogClosedByUser) throws Exception {
-        if (!dialogClosedByUser) throw new IOException(AndroidMessages.INSTALL_COORDINATOR_60.text());
-        reconcile();
-        if (!hasActiveRequest()) return;
-        GamePreparationService.PreparedPair pair = retainedCleanupPair();
-        boolean uninstall = "uninstall".equals(this.prefs.getString("operation", ""));
-        if (!uninstall && !"install".equals(this.prefs.getString("operation", "")))
-            throw new IOException(AndroidMessages.INSTALL_COORDINATOR_61.text());
-        boolean unchanged = !uninstall || identity(pendingPackage()).equals(this.prefs.getString("identity", ""));
-        if (!InstallProgressPolicy.mayCancelObsoleteLegacy(dialogClosedByUser, pair.embeddedBridge(),
-                InstallProgressPolicy.cleanupTargetMatches(pair.embeddedBridge(), pair.gamePackage, pair.helperPackage, pendingPackage()),
-                uninstall, unchanged))
-            throw new IOException(AndroidMessages.INSTALL_COORDINATOR_62.text());
-        if (!uninstall) {
-            int session = this.prefs.getInt("session", -1);
-            PackageInstaller installer = this.context.getPackageManager().getPackageInstaller();
-            PackageInstaller.SessionInfo info = session < 0 ? null : installer.getSessionInfo(session);
-            if (info != null) {
-                if (!pendingPackage().equals(info.getAppPackageName()))
-                    throw new IOException(AndroidMessages.INSTALL_COORDINATOR_63.text());
-                installer.abandonSession(session);
-            }
-        }
-        SystemConfirmationToken.cancel(this.context, this.prefs.getString("nonce", ""), this.prefs.getString("confirmation", null));
-        clearCleanupCheckpoint(uninstall
-                ? AndroidMessages.INSTALL_COORDINATOR_64.text()
-                : AndroidMessages.INSTALL_COORDINATOR_65.text());
     }
 
     private void clearCleanupCheckpoint(String message) throws IOException {

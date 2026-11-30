@@ -38,29 +38,14 @@ public final class PreparationReceiptTest {
     }
     public static void main(String[] args) throws Exception {
         GameSourceIdentity identity = new GameSourceIdentity("com.example.game", List.of(CERT));
-        Properties p = sourceReceipt(identity);
-        p.setProperty("helperPackage",identity.helperPackage); p.setProperty("authority",identity.authority); p.setProperty("sharedUid",identity.sharedUid);
-        p.setProperty("legacyIdentity","false"); p.setProperty("legacyUnboundHelper","false");
-        for (String key : List.of("helperSha256","unsignedHelperSha256","templateSha256")) p.setProperty(key,HASH);
-        p.setProperty("helperVersionCode","5");
-        var pair = read(p);
-        check(pair.gamePackage.equals(identity.gamePackage) && pair.namespaceId.equals(identity.namespaceId) && pair.authority.equals(identity.authority) && pair.gameStrategy == GamePreparationService.InstallStrategy.FRESH_INSTALL, "Happy legacy receipt construction failed");
-        check(!pair.embeddedBridge() && pair.bridgeHostPackage.equals(identity.helperPackage), "Legacy mode must remain explicit");
-        rejects(p,"namespaceId","android-"+HASH); rejects(p,"originIdentity",HASH); rejects(p,"authority","other.provider");
-        rejects(p,"helperPackage","other.helper"); rejects(p,"sharedUid","other.shared"); rejects(p,"sourceCertificates",HASH);
-        rejects(p,"gameVersionCode","-1"); rejects(p,"apkCount","0"); rejects(p,"helperVersionCode","0");
-        rejects(p,"helperOnlyUpgrade","unknown"); rejects(p,"legacyUnboundHelper","true"); rejects(p,"legacyIdentity","true");
-        rejects(p,"gameSha256.0",null); rejects(p,"certificateSha256","bad");
-
         Properties embedded = sourceReceipt(identity);
         embedded.setProperty("format","3"); embedded.setProperty("bridgeMode","embedded-v1");
         embedded.setProperty("bridgeHostPackage",identity.gamePackage); embedded.setProperty("authority",EmbeddedBridgeReceipt.authority(identity));
         embedded.setProperty("runtimeDexName","classes2.dex"); embedded.setProperty("runtimeDexSha256",HASH);
         embedded.setProperty("bridgeRuntimeVersion","1"); embedded.setProperty("mainAppCertSha256",CERT);
-        pair = read(embedded);
+        var pair = read(embedded);
         check(pair.embeddedBridge() && pair.bridgeHostPackage.equals(pair.gamePackage), "Embedded provider belongs to game package");
         check(pair.authority.equals("io.github.xyz1001.pdsync.embedded.g" + identity.originIdentity.substring(0,32) + ".files"), "Deterministic origin-bound authority");
-        check(pair.helperApk == null && pair.helperPackage == null && pair.helperStrategy == null && pair.helperStrategyReason == null && pair.sharedUid == null && pair.helperVersionCode == 0 && !pair.helperOnlyUpgrade, "Embedded mode cannot fabricate successful helper state");
         check(pair.runtimeDexName.equals("classes2.dex") && pair.runtimeDexSha256.equals(HASH) && pair.mainAppCertSha256.equals(CERT) && pair.bridgeRuntimeVersion.equals("1"), "Runtime and caller cert are bound in receipt");
         check(pair.gameApks.size() == 1 && pair.gameApk.equals(pair.gameApks.get(0)), "Single game APK set remains installable");
         check(pair.originIdentity.equals(identity.originIdentity) && pair.namespaceId.equals(identity.namespaceId), "Embedding preserves source/cloud namespace");

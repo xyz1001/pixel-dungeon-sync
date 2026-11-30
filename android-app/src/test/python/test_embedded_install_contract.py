@@ -127,33 +127,10 @@ class EmbeddedInstallContractTest(unittest.TestCase):
         self.assertIn('clearCleanupCheckpoint(', cleanup)
         self.assertIn('freshPair()', body(INSTALL, 'public PendingIntent confirmationToken()'))
 
-    def test_legacy_live_token_cleanup_requires_explicit_closure_and_never_replays(self):
-        cleanup = body(INSTALL, 'public void cancelObsoleteLegacyRequest(')
-        self.assertIn('if (!dialogClosedByUser)', cleanup)
-        self.assertIn('retainedCleanupPair()', cleanup)
-        self.assertIn('identity(pendingPackage())', cleanup)
-        self.assertIn('mayCancelObsoleteLegacy(', cleanup)
-        self.assertIn('info.getAppPackageName()', cleanup)
-        self.assertIn('installer.abandonSession(session)', cleanup)
-        self.assertIn('SystemConfirmationToken.cancel(', cleanup)
-        for forbidden in ('.uninstall(', 'requestInstall(', 'confirmationToken()', '.send(', 'freshPair()'):
-            self.assertNotIn(forbidden, cleanup)
-        self.assertLess(cleanup.index('mayCancelObsoleteLegacy('), cleanup.index('SystemConfirmationToken.cancel('))
-        reset = body(INSTALL, 'private void clearCleanupCheckpoint(')
-        self.assertIn('.remove("nonce")', reset)
-        self.assertIn('.remove("operation")', reset)
-        self.assertNotIn('gameRemoved', reset)
-        ui = body(MAIN, 'private void confirmObsoleteLegacyCleanup()')
-        self.assertIn('FIRST_TAP_CANCEL_AND_CLOSE_THE_62.text()', ui)
-        self.assertIn('cancelObsoleteLegacyRequest(true)', ui)
-        discovery = body(MAIN, 'private SharedGameSelectionState gameSelectionState()')
-        self.assertIn('if (active && this.installer.hasConfirmation())', discovery)
-        self.assertIn('OPEN_SYSTEM_CONFIRMATION', discovery)
-
     def test_runtime_binding_rechecked_after_successful_reply(self):
         exchange = body(CLIENT, 'private Bundle exchange(')
         self.assertEqual(2, exchange.count('requireTrust("authenticate".equals(operation))'))
-        gate = body(CLIENT, 'private boolean requireTrust(')
+        gate = body(CLIENT, 'private void requireTrust(')
         for required in ('InstalledBridgeResolver.requireUnchanged', 'PackageTrust.requireBridgeForExchange', 'PackageTrust.requireBridgeForAccess'):
             self.assertIn(required, gate)
         for field in ('bridgeMode', 'bridgeRuntimeVersion', 'providerPackage'):

@@ -14,7 +14,6 @@ import java.security.MessageDigest;
 /** Private, display-only history of authenticated account metadata. Never grants DAV access. */
 final class TrustedEntitlementCache {
     static final String OFFICIAL_ENDPOINT = "https://webdav.xyz1001.top/";
-    private static final String LEGACY_OFFICIAL_ENDPOINT = "https://webdav.xyz1001.top/dav/";
     private static final Object LOCK = new Object();
     // Process-local UI uncertainty; never persisted and never used as a DAV authorization lease.
     private static final java.util.Set<String> pendingOrFailedRefreshes = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -100,10 +99,8 @@ final class TrustedEntitlementCache {
 
     Record read(String endpoint, String username) {
         synchronized (LOCK) {
-            // Only the current exact official identity can consume authenticated legacy history.
             if (!OFFICIAL_ENDPOINT.equals(endpoint)) return null;
-            Record current = readFile(endpoint, username);
-            return current != null ? current : readFile(LEGACY_OFFICIAL_ENDPOINT, username);
+            return readFile(endpoint, username);
         }
     }
 
@@ -147,7 +144,7 @@ final class TrustedEntitlementCache {
     }
 
     private Path path(String endpoint, String username) throws IOException {
-        if (!(OFFICIAL_ENDPOINT.equals(endpoint) || LEGACY_OFFICIAL_ENDPOINT.equals(endpoint)) || username == null
+        if (!OFFICIAL_ENDPOINT.equals(endpoint) || username == null
                 || !username.matches("[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")) throw new IOException("Invalid account identity");
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256")

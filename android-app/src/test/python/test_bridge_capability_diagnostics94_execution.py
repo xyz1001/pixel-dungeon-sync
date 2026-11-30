@@ -83,8 +83,6 @@ public class BridgeCapabilityChecks {
    check(writes==0&&c.calls==1&&c.closes==1,"old helper rejected before write with single probe");
   }
   c=rig();c.response.put("restoreWithoutBackupVersion",2);check(c.supportsCapability(DiagnosticCapability.RESTORE_RESULT),"future compatible no-backup version");
-  c=rig();c.isEmbedded=false;check(!c.supportsCapability(DiagnosticCapability.READ_SNAPSHOT),"legacy fallback");
-  check(c.calls==0&&c.closes==0&&DiagnosticCapabilities.state==DiagnosticCapabilityState.NOT_EMBEDDED,"legacy does not authenticate");
   for(Failure failure:List.of(new Failure("UNKNOWN_METHOD",null),new Failure("UNSUPPORTED_METHOD",null),new Failure("IPC_CALL_FAILED",new IllegalArgumentException()))) {
    c=rig();c.error=failure;check(!c.supportsCapability(DiagnosticCapability.READ_SNAPSHOT),"unsupported method fallback");
    check(c.calls==1&&c.closes==0&&DiagnosticCapabilities.state==DiagnosticCapabilityState.AUTHENTICATE_UNSUPPORTED,"unsupported distinct from failure");

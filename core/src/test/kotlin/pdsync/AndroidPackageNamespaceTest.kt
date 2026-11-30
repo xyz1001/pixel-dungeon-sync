@@ -49,7 +49,7 @@ class AndroidPackageNamespaceTest {
  private fun fingerprint(root: Path) = Files.walk(root).use { paths ->
   paths.filter { Files.isRegularFile(it) }.toList().associate { root.relativize(it).toString() to hash(it.readBytes()) }
  }
- private fun oldScope(namespace: String) = hash(listOf(AppConfig(endpoint = connection.stateEndpoint, profile = connection.profile, username = connection.username).validated().endpoint,
+ private fun oldScope(namespace: String) = hash(listOf(AppConfig(endpoint = connection.endpoint, profile = connection.profile, username = connection.username).validated().endpoint,
   connection.profile, connection.username, packageName, origin, namespace).joinToString("\n").encodeToByteArray())
  @Test fun packageAloneDeterminesCloudNamespaceAndSourceRemainsProvenance() {
   val first = game(); val resigned = game("d".repeat(64))
@@ -90,7 +90,7 @@ class AndroidPackageNamespaceTest {
   before.forEach { (name, digest) -> assertEquals(digest, hash(root.resolve(name).readBytes()), name) }
   val currentMirror = paths(root, "mirror").single { it.parent !in retained }
   val expectedScope = hash(listOf(AndroidGameIdentity.LOCAL_STATE_GENERATION,
-   AppConfig(endpoint = connection.stateEndpoint, profile = connection.profile, username = connection.username).validated().endpoint,
+   AppConfig(endpoint = connection.endpoint, profile = connection.profile, username = connection.username).validated().endpoint,
    connection.profile, connection.username, packageName, origin, "shattered").joinToString("\n").encodeToByteArray())
   assertEquals(expectedScope, currentMirror.parent.fileName.toString())
   assertTrue(facade(root, bridge, store).inspect().canCompleteWithoutTransfer)

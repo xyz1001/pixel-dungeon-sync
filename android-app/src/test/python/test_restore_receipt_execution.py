@@ -151,10 +151,6 @@ public class MainActivity {
             guarded.run(guardedResult);
             check(guarded.reads==1 && guarded.facade.historyReads==0,"receipt bypassed pending/recovery gate");
         }
-        MainActivity legacy=new MainActivity();legacy.prepared=new GamePreparationService.PreparedPair();
-        legacy.prepared.legacyUnboundHelper=true;legacy.journal=true;
-        OperationOutcome upgraded=legacy.run(result());
-        check(upgraded.requiresBridgeUpgrade && legacy.reads==0 && legacy.facade.historyReads==0,"receipt bypassed legacy recovery handling");
         for(Change change:new Change[]{
             x->x.connection=new SecureConnectionStore.Connection(),x->SyncRuntime.account=new Object(),
             x->x.generation++,x->x.endpoint="changed",x->x.username="changed",x->x.profile="changed",

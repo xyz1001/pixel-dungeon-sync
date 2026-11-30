@@ -42,13 +42,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 public final class GamePreparationService {
-    public static final String GAME_PACKAGE = "com.shatteredpixel.shatteredpixeldungeon";
-    public static final String HELPER_PACKAGE = "io.github.xyz1001.pdsync.bridge";
-    public static final int MAX_VERIFIED_SDK = PreparationPlatform.MAX_VERIFIED_SDK;
-    public static final int MIN_SUPPORTED_SDK = PreparationPlatform.MIN_SUPPORTED_SDK;
-    public static final String SHARED_UID = "io.github.xyz1001.pdsync.shared";
     public static final String EMBEDDED_BRIDGE_MODE = "embedded-v1";
-    public static final String LEGACY_BRIDGE_MODE = "legacy-helper-v2";
     public static final String BRIDGE_RUNTIME_VERSION = "1";
     private final Context context;
     private final PackageManager packages;
@@ -135,18 +129,8 @@ public final class GamePreparationService {
         public final String gameStrategyReason;
         public final long gameVersionCode;
         public final String gameVersionName;
-        public final File helperApk;
-        public final boolean helperOnlyUpgrade;
-        public final String helperPackage;
-        private final String helperSha256;
-        public final InstallStrategy helperStrategy;
-        public final String helperStrategyReason;
-        private final File helperTemplate;
-        public final long helperVersionCode;
         private final String id;
         private final InstalledSourceProof installedSourceProof;
-        public final boolean legacyIdentity;
-        public final boolean legacyUnboundHelper;
         public final String namespaceId;
         public final String originIdentity;
         private final List<String> originalHashes;
@@ -155,7 +139,6 @@ public final class GamePreparationService {
         private final List<File> originals;
         public final int protectedEntryCount;
         private final Properties receiptProperties;
-        public final String sharedUid;
         public final String signingCertificateSha256;
         public final String sourceApkSetSha256;
         public final List<String> sourceSignerCertificateSha256;
@@ -167,17 +150,11 @@ public final class GamePreparationService {
         public List<File> validationFiles() {
             List<File> files = new ArrayList<>(originals); files.addAll(gameApks);
             if (runtimeDex != null) files.add(runtimeDex);
-            if (helperApk != null) files.add(helperApk);
-            if (helperTemplate != null) files.add(helperTemplate);
-            if (unsignedHelperApk != null) files.add(unsignedHelperApk);
             files.add(new File(gameApk.getParentFile(), "receipt.properties"));
             return Collections.unmodifiableList(files);
         }
-        private final String templateSha256;
-        private final File unsignedHelperApk;
-        private final String unsignedHelperSha256;
 
-        private PreparedPair(File directory, Properties properties, InstallCompatibility.Decision gameDecision, InstallCompatibility.Decision helperDecision) throws IOException {
+        private PreparedPair(File directory, Properties properties, InstallCompatibility.Decision gameDecision) throws IOException {
             id = checkedId(required(properties, "id"));
             gamePackage = required(properties, "gamePackage");
             gameLabel = required(properties, "gameLabel");
@@ -193,46 +170,21 @@ public final class GamePreparationService {
             originIdentity = requiredHash(properties, "originIdentity");
             namespaceId = required(properties, "namespaceId");
             if (!identity.originIdentity.equals(originIdentity) || !identity.namespaceId.equals(namespaceId)) throw new IOException("Source namespace receipt mismatch");
-            bridgeMode = properties.getProperty("bridgeMode", LEGACY_BRIDGE_MODE);
-            if (!EMBEDDED_BRIDGE_MODE.equals(bridgeMode) && !LEGACY_BRIDGE_MODE.equals(bridgeMode)) throw new IOException("Unsupported preparation bridge mode");
-            legacyIdentity = "true".equals(properties.getProperty("legacyIdentity"));
-            legacyUnboundHelper = "true".equals(properties.getProperty("legacyUnboundHelper"));
-            helperOnlyUpgrade = HelperUpdatePolicy.helperOnlyUpgrade(properties);
-            authority = required(properties, "authority");
-            if (embeddedBridge()) {
-                EmbeddedBridgeReceipt.requireBinding(properties, identity);
-                if (legacyIdentity || legacyUnboundHelper || helperOnlyUpgrade) throw new IOException("Embedded preparation cannot contain legacy helper flags");
-                bridgeHostPackage = required(properties, "bridgeHostPackage");
-                runtimeDexName = required(properties, "runtimeDexName");
-                runtimeDexSha256 = requiredHash(properties, "runtimeDexSha256");
-                bridgeRuntimeVersion = required(properties, "bridgeRuntimeVersion");
-                mainAppCertSha256 = requiredHash(properties, "mainAppCertSha256");
-                runtimeDex = new File(directory, "bridge-runtime.dex");
-                helperPackage = null; sharedUid = null; helperApk = null;
-                unsignedHelperApk = null; helperTemplate = null;
-                helperSha256 = null; unsignedHelperSha256 = null; templateSha256 = null;
-                helperVersionCode = 0; helperStrategy = null; helperStrategyReason = null;
-            } else {
-                if (helperOnlyUpgrade && legacyUnboundHelper) throw new IOException("An unbound helper cannot be a helper-only upgrade");
-                if (legacyUnboundHelper && !legacyIdentity) throw new IOException("Unbound legacy helper requires the historical group");
-                helperPackage = required(properties, "helperPackage");
-                sharedUid = required(properties, "sharedUid");
-                if (legacyIdentity) {
-                    if (!GameSourceIdentity.LEGACY_ORIGIN.equals(originIdentity) || !GAME_PACKAGE.equals(gamePackage) || !HELPER_PACKAGE.equals(helperPackage) || !SHARED_UID.equals(sharedUid) || !"io.github.xyz1001.pdsync.bridge.saves".equals(authority)) throw new IOException("Legacy shared-UID group must not expand beyond its original game/helper");
-                } else if (!identity.helperPackage.equals(helperPackage) || !identity.authority.equals(authority) || !identity.sharedUid.equals(sharedUid)) throw new IOException("Per-game helper identity receipt mismatch");
-                bridgeHostPackage = helperPackage;
-                runtimeDexName = null; runtimeDexSha256 = null; bridgeRuntimeVersion = null; mainAppCertSha256 = null; runtimeDex = null;
-                helperApk = new File(directory, "helper-local.apk");
-                unsignedHelperApk = new File(directory, "helper-unsigned.apk");
-                helperTemplate = new File(directory, legacyUnboundHelper ? "helper-unsigned.apk" : "helper-template.apk");
-                helperSha256 = requiredHash(properties, "helperSha256");
-                unsignedHelperSha256 = requiredHash(properties, "unsignedHelperSha256");
-                templateSha256 = requiredHash(properties, "templateSha256");
-                helperVersionCode = number(properties, "helperVersionCode", 1, Long.MAX_VALUE);
-                if (helperDecision == null) throw new IOException("Legacy helper install decision missing");
-                helperStrategy = InstallStrategy.valueOf(helperDecision.strategy.name());
-                helperStrategyReason = helperDecision.reason;
+            bridgeMode = properties.getProperty("bridgeMode", "");
+            if (!EMBEDDED_BRIDGE_MODE.equals(bridgeMode)) throw new IOException("Unsupported preparation bridge mode");
+            if ("true".equals(properties.getProperty("legacyIdentity"))
+                    || "true".equals(properties.getProperty("legacyUnboundHelper"))
+                    || "true".equals(properties.getProperty("helperOnlyUpgrade"))) {
+                throw new IOException("Embedded preparation cannot contain legacy helper flags");
             }
+            authority = required(properties, "authority");
+            EmbeddedBridgeReceipt.requireBinding(properties, identity);
+            bridgeHostPackage = required(properties, "bridgeHostPackage");
+            runtimeDexName = required(properties, "runtimeDexName");
+            runtimeDexSha256 = requiredHash(properties, "runtimeDexSha256");
+            bridgeRuntimeVersion = required(properties, "bridgeRuntimeVersion");
+            mainAppCertSha256 = requiredHash(properties, "mainAppCertSha256");
+            runtimeDex = new File(directory, "bridge-runtime.dex");
             int count = (int) number(properties, "apkCount", 1, 256);
             List<File> outputFiles = new ArrayList<>(), sourceFiles = new ArrayList<>();
             List<String> sourceHashes = new ArrayList<>(), outputHashes = new ArrayList<>();
@@ -397,9 +349,6 @@ public final class GamePreparationService {
                     if (InstalledPreparationReuse.sameApkSet(listCapture, preparedPairLoadReceipt.gameHashes)) {
                         validatePrepared(preparedPairLoadReceipt);
                         GameSourceIdentity gameSourceIdentity = GameSourceIdentity.read(preparedPairLoadReceipt.receiptProperties);
-                        if (preparedPairLoadReceipt.legacyIdentity) {
-                            gameSourceIdentity = GameSourceIdentity.legacyTransport(gameSourceIdentity);
-                        }
                         InstalledPreparationReuse.requireMatch(installed, new InstalledPreparationReuse.Receipt(gameSourceIdentity, preparedPairLoadReceipt.gameVersionCode, preparedPairLoadReceipt.signingCertificateSha256, preparedPairLoadReceipt.gameHashes, preparedPairLoadReceipt.embeddedBridge()), strCurrentLocalCertificateSha256);
                         stage = PreparationDiagnostics.Stage.EXTRACTION;
                         if (!listCapture.equals(InstalledExtractionGuard.capture(installedGame.snapshot.files))) {
@@ -557,7 +506,7 @@ public final class GamePreparationService {
             GameSourceIdentity identity = inherited == null ? set.identity : GameSourceIdentity.inherited(inherited.binding);
             if (inherited != null) sourceHash = inherited.binding.sourceApkSetSha256;
             String versionName = resolvedVersionName(set.base.file, set.base.manifest);
-            if (identity.gamePackage.equals(context.getPackageName()) || identity.gamePackage.equals(HELPER_PACKAGE) || identity.gamePackage.startsWith(HELPER_PACKAGE + ".")) throw new IOException("The sync app or a historical helper cannot be selected as the game");
+            if (identity.gamePackage.equals(context.getPackageName()) || identity.gamePackage.equals("io.github.xyz1001.pdsync.bridge") || identity.gamePackage.startsWith("io.github.xyz1001.pdsync.bridge.")) throw new IOException("The sync app or a historical helper cannot be selected as the game");
             String authority = EmbeddedBridgeReceipt.authority(identity);
             String mainCertificate = currentMainCertificateSha256();
             BinaryManifestPatch.BridgeBinding binding = new BinaryManifestPatch.BridgeBinding(authority, identity.gamePackage, identity.originIdentity, identity.namespaceId, sourceHash, set.base.manifest.versionCode, versionName, mainCertificate, BRIDGE_RUNTIME_VERSION);
@@ -705,23 +654,16 @@ public final class GamePreparationService {
                     throw new IOException("Prepared APK path is outside app-owned staging");
                 }
             }
-            if (!preparedPair.embeddedBridge() && !preparedPair.helperApk.getCanonicalFile().equals(new File(canonicalFile, "helper-local.apk"))) {
-                throw new IOException("Prepared helper path is outside app-owned staging");
-            }
             stage = PreparationDiagnostics.Stage.LOCAL_KEY;
             String strCurrentLocalCertificateSha256 = currentLocalCertificateSha256();
             if (strCurrentLocalCertificateSha256 == null || !strCurrentLocalCertificateSha256.equals(preparedPair.signingCertificateSha256)) {
                 throw new IOException("The original local signing key is missing or different. Preserve the installed game and its saves.");
             }
-            if (!preparedPair.embeddedBridge()) rejectMismatchedInstalledIdentity(strCurrentLocalCertificateSha256, preparedPair.gamePackage, preparedPair.helperPackage, preparedPair.sharedUid);
             stage = PreparationDiagnostics.Stage.PAYLOAD_VALIDATION;
             for (int i2 = 0; i2 < preparedPair.originals.size(); i2++) {
                 if (!((String) preparedPair.originalHashes.get(i2)).equals(ApkArchive.sha256((File) preparedPair.originals.get(i2))) || !((String) preparedPair.gameHashes.get(i2)).equals(ApkArchive.sha256(preparedPair.gameApks.get(i2)))) {
                     throw new IOException("Staged game APK digest mismatch");
                 }
-            }
-            if (!preparedPair.embeddedBridge() && (!preparedPair.helperSha256.equals(ApkArchive.sha256(preparedPair.helperApk)) || !preparedPair.unsignedHelperSha256.equals(ApkArchive.sha256(preparedPair.unsignedHelperApk)) || !preparedPair.templateSha256.equals(ApkArchive.sha256(preparedPair.helperTemplate)))) {
-                throw new IOException("Staged helper APK digest mismatch");
             }
             stage = PreparationDiagnostics.Stage.SOURCE_SIGNATURE_SET;
             ApkSetValidator.ValidatedSet validatedSetInspect = ApkSetValidator.inspect(preparedPair.originals, preparedPair.completeInstalledSet, preparedPair.installedSourceProof);
@@ -731,38 +673,8 @@ public final class GamePreparationService {
                     || (preparedPair.receiptProperties.containsKey("sourceProvenance") && preparedPair.sourceProvenance != validatedSetInspect.identity.provenance))) || !preparedPair.gamePackage.equals(validatedSetInspect.base.manifest.packageName) || preparedPair.gameVersionCode != validatedSetInspect.base.manifest.versionCode || !preparedPair.gameVersionName.equals(resolvedVersionName(validatedSetInspect.base.file, validatedSetInspect.base.manifest))) {
                 throw new IOException("Source identity/version receipt mismatch");
             }
-            if (preparedPair.embeddedBridge()) {
-                validateEmbeddedPayload(preparedPair, canonicalFile, strCurrentLocalCertificateSha256);
-                ValidatedPreparationCache.remember(preparedPair); return;
-            }
-            int iVerifyLegacyGame = 0;
-            for (int i3 = 0; i3 < preparedPair.gameApks.size(); i3++) {
-                stage = PreparationDiagnostics.Stage.PAYLOAD_VALIDATION;
-                iVerifyLegacyGame += preparedPair.legacyUnboundHelper ? verifyLegacyGame((File) preparedPair.originals.get(i3), preparedPair.gameApks.get(i3)) : ApkArchive.verifyGamePayload((File) preparedPair.originals.get(i3), preparedPair.gameApks.get(i3), preparedPair.sharedUid);
-                stage = PreparationDiagnostics.Stage.OUTPUT_SIGNATURE;
-                LocalApkSigner.verify(preparedPair.gameApks.get(i3), strCurrentLocalCertificateSha256);
-            }
-            stage = PreparationDiagnostics.Stage.RECEIPT_VALIDATION;
-            if (iVerifyLegacyGame == preparedPair.protectedEntryCount) {
-                BinaryManifestPatch.ManifestInfo manifestInfoValidateSource = ApkArchive.validateSource(preparedPair.unsignedHelperApk);
-                if (!preparedPair.helperPackage.equals(manifestInfoValidateSource.packageName) || !preparedPair.sharedUid.equals(manifestInfoValidateSource.sharedUserId) || manifestInfoValidateSource.targetSandboxVersion != 1 || manifestInfoValidateSource.hasSharedUserMaxSdkVersion || manifestInfoValidateSource.versionCode != preparedPair.helperVersionCode) {
-                    throw new IOException("Prepared helper manifest identity mismatch");
-                }
-                if (!preparedPair.legacyUnboundHelper) {
-                    stage = PreparationDiagnostics.Stage.PAYLOAD_VALIDATION;
-                    ApkArchive.verifyProtectedPayload(preparedPair.helperTemplate, preparedPair.unsignedHelperApk);
-                    stage = PreparationDiagnostics.Stage.RECEIPT_VALIDATION;
-                    if (!Arrays.equals(BinaryManifestPatch.patchHelper(ApkArchive.manifest(preparedPair.helperTemplate), preparedPair.helperPackage, preparedPair.sharedUid, preparedPair.authority, preparedPair.gamePackage, preparedPair.originIdentity, preparedPair.namespaceId, preparedPair.sourceApkSetSha256, preparedPair.gameVersionCode, preparedPair.gameVersionName), ApkArchive.manifest(preparedPair.unsignedHelperApk))) {
-                        throw new IOException("Helper binding differs from source identity receipt");
-                    }
-                }
-                stage = PreparationDiagnostics.Stage.PAYLOAD_VALIDATION;
-                ApkArchive.verifyHelperPayload(preparedPair.unsignedHelperApk, preparedPair.helperApk);
-                stage = PreparationDiagnostics.Stage.OUTPUT_SIGNATURE;
-                LocalApkSigner.verify(preparedPair.helperApk, strCurrentLocalCertificateSha256);
-            } else {
-                throw new IOException("Protected-entry receipt mismatch");
-            }
+            validateEmbeddedPayload(preparedPair, canonicalFile, strCurrentLocalCertificateSha256);
+            ValidatedPreparationCache.remember(preparedPair);
         } catch (Exception e) {
             throw PreparationDiagnostics.failure(stage, e, diagnosticMetadata(PreparationDiagnostics.Source.RETAINED_PREPARATION, preparedPair == null ? null : preparedPair.gamePackage, preparedPair == null ? -1L : preparedPair.gameVersionCode, preparedPair == null ? -1 : preparedPair.gameApks.size()));
         }
@@ -821,53 +733,14 @@ public final class GamePreparationService {
             if (!str.equals(properties.getProperty("id"))) {
                 throw new IOException("Mismatched preparation receipt");
             }
-            if ("1".equals(properties.getProperty("format"))) {
-                properties = legacyReceipt(file, properties);
-            }
-            Properties properties2 = properties;
-            boolean embedded = "3".equals(properties2.getProperty("format"));
-            if (embedded != EMBEDDED_BRIDGE_MODE.equals(properties2.getProperty("bridgeMode")) || (!embedded && !"2".equals(properties2.getProperty("format")))) {
+            if (!"3".equals(properties.getProperty("format")) || !EMBEDDED_BRIDGE_MODE.equals(properties.getProperty("bridgeMode"))) {
                 throw new IOException("Unsupported preparation receipt format");
             }
-            String strRequiredHash = requiredHash(properties2, "certificateSha256");
-            if (embedded) return new PreparedPair(file, properties2, decision(required(properties2, "gamePackage"), strRequiredHash, null, number(properties2, "gameVersionCode", 0L, Long.MAX_VALUE)), null);
-            String strRequired = required(properties2, "sharedUid");
-            return new PreparedPair(file, properties2, decision(required(properties2, "gamePackage"), strRequiredHash, strRequired, number(properties2, "gameVersionCode", 0L, Long.MAX_VALUE)), decision(required(properties2, "helperPackage"), strRequiredHash, strRequired, number(properties2, "helperVersionCode", 1L, Long.MAX_VALUE)));
+            String strRequiredHash = requiredHash(properties, "certificateSha256");
+            return new PreparedPair(file, properties, decision(required(properties, "gamePackage"), strRequiredHash, null, number(properties, "gameVersionCode", 0L, Long.MAX_VALUE)));
         } catch (Exception e) {
             throw PreparationDiagnostics.failure(PreparationDiagnostics.Stage.RECEIPT_VALIDATION, e);
         }
-    }
-
-    private Properties legacyReceipt(File file, Properties properties) throws Exception {
-        File file2 = new File(file, "original.apk");
-        BinaryManifestPatch.ManifestInfo manifestInfoValidateSource = ApkArchive.validateSource(file2);
-        if (!"com.shatteredpixel.shatteredpixeldungeon".equals(manifestInfoValidateSource.packageName)) {
-            throw new IOException("Legacy receipt does not describe its original game");
-        }
-        ApkSetValidator.ValidatedSet validatedSetInspect = ApkSetValidator.inspect(Collections.singletonList(file2), false);
-        GameSourceIdentity gameSourceIdentity = validatedSetInspect.identity;
-        Properties properties2 = new Properties();
-        properties2.putAll(properties);
-        properties2.setProperty("format", "2");
-        properties2.setProperty("legacyIdentity", "true");
-        properties2.setProperty("legacyUnboundHelper", "true");
-        properties2.setProperty("gamePackage", manifestInfoValidateSource.packageName);
-        properties2.setProperty("gameLabel", gameLabel(file2, manifestInfoValidateSource));
-        properties2.setProperty("gameVersionCode", Long.toString(manifestInfoValidateSource.versionCode));
-        properties2.setProperty("gameVersionName", resolvedVersionName(file2, manifestInfoValidateSource));
-        properties2.setProperty("sourceCertificates", String.join(",", gameSourceIdentity.signerCertificateSha256));
-        properties2.setProperty("originIdentity", gameSourceIdentity.originIdentity);
-        properties2.setProperty("namespaceId", gameSourceIdentity.namespaceId);
-        properties2.setProperty("helperPackage", "io.github.xyz1001.pdsync.bridge");
-        properties2.setProperty("sharedUid", "io.github.xyz1001.pdsync.shared");
-        properties2.setProperty("authority", "io.github.xyz1001.pdsync.bridge.saves");
-        properties2.setProperty("sourceApkSetSha256", ApkSetValidator.sourceSetSha256(validatedSetInspect));
-        properties2.setProperty("apkCount", "1");
-        properties2.setProperty("originalSha256.0", requiredHash(properties, "originalSha256"));
-        properties2.setProperty("gameSha256.0", requiredHash(properties, "gameSha256"));
-        properties2.setProperty("templateSha256", requiredHash(properties, "unsignedHelperSha256"));
-        properties2.setProperty("completeInstalledSet", "false");
-        return properties2;
     }
 
     private List<File> recoverOriginalSourcesIfLocal(List<File> list, File file, boolean[] zArr, InstalledSourceProof[] installedSourceProofArr) throws Exception {
@@ -943,14 +816,6 @@ public final class GamePreparationService {
         return z;
     }
 
-    private static int verifyLegacyGame(File file, File file2) throws IOException {
-        int iVerifyProtectedPayload = ApkArchive.verifyProtectedPayload(file, file2);
-        if (Arrays.equals(LegacyManifestPatch.patch(ApkArchive.manifest(file)), ApkArchive.manifest(file2))) {
-            return iVerifyProtectedPayload;
-        }
-        throw new IOException("Historical game manifest differs from its exact original preparation");
-    }
-
     private String resolvedVersionName(File file, BinaryManifestPatch.ManifestInfo manifestInfo) throws IOException {
         try {
             PackageInfo packageArchiveInfo = this.packages.getPackageArchiveInfo(file.getAbsolutePath(), 0);
@@ -984,17 +849,6 @@ public final class GamePreparationService {
     private KeyStore.PrivateKeyEntry obtainIdentity(boolean consent, GameSourceIdentity identity) throws Exception {
         // This intentionally public dedicated compatibility identity is bundled, not generated or exported from Keystore.
         return LocalApkSigner.existing();
-    }
-
-    private void rejectMismatchedInstalledIdentity(String str, String str2, String str3, String str4) throws Exception {
-        PackageInfo packageInfoInstalled = installed(str3);
-        PackageInfo packageInfoInstalled2 = installed(str2);
-        if (packageInfoInstalled != null && !matches(packageInfoInstalled, str)) {
-            throw new IOException("The installed per-game helper belongs to another signing key; recover that original local identity before changing it.");
-        }
-        if (packageInfoInstalled2 != null && str4.equals(packageInfoInstalled2.sharedUserId) && !matches(packageInfoInstalled2, str)) {
-            throw new IOException("The installed shared-UID game belongs to another signing key; preserve its original installation.");
-        }
     }
 
     private InstallCompatibility.Decision decision(String str, String str2, String str3, long j) throws Exception {

@@ -239,7 +239,7 @@ final class SyncRuntime {
     }
 
     static String selectionToken(GamePreparationService.PreparedPair preparedPair) {
-        return preparedPair.originIdentity + ":" + preparedPair.sourceApkSetSha256 + ":" + (preparedPair.embeddedBridge() ? preparedPair.bridgeMode + ":" + preparedPair.runtimeDexSha256 : preparedPair.sharedUid);
+        return preparedPair.originIdentity + ":" + preparedPair.sourceApkSetSha256 + ":" + preparedPair.bridgeMode + ":" + preparedPair.runtimeDexSha256;
     }
 
     /** Canonical package token for armed listeners, status, and stale-action guards. */
@@ -368,8 +368,8 @@ final class SyncRuntime {
         }
         AndroidGameIdentity androidGameIdentityGameIdentity = currentGameIdentity(context);
         AndroidSyncFacade result = gate == null
-                ? new AndroidSyncFacade(new File(context.getFilesDir().getCanonicalFile(), "sync").toPath(), new AndroidConnection(connection2.endpoint, connection2.username, connection2.password, connection2.profile, connection2.retainsLegacyOfficialScope()), backend(context), androidGameIdentityGameIdentity, android.os.Build.MODEL)
-                : new AndroidSyncFacade(new File(context.getFilesDir().getCanonicalFile(), "sync").toPath(), new AndroidConnection(connection2.endpoint, connection2.username, connection2.password, connection2.profile, connection2.retainsLegacyOfficialScope()), backend(context), androidGameIdentityGameIdentity, gate, android.os.Build.MODEL);
+                ? new AndroidSyncFacade(new File(context.getFilesDir().getCanonicalFile(), "sync").toPath(), new AndroidConnection(connection2.endpoint, connection2.username, connection2.password, connection2.profile), backend(context), androidGameIdentityGameIdentity, android.os.Build.MODEL)
+                : new AndroidSyncFacade(new File(context.getFilesDir().getCanonicalFile(), "sync").toPath(), new AndroidConnection(connection2.endpoint, connection2.username, connection2.password, connection2.profile), backend(context), androidGameIdentityGameIdentity, gate, android.os.Build.MODEL);
         if (gate != null) officialGates.put(result, gate);
         return result;
     }
@@ -388,7 +388,7 @@ final class SyncRuntime {
         if (connection2 == null) {
             throw new IOException(AndroidMessages.SYNC_RUNTIME_10.text());
         }
-        return PackageTrust.hex(MessageDigest.getInstance("SHA-256").digest((AndroidGameIdentity.LOCAL_STATE_GENERATION + "\n" + origin + "\n" + currentNamespace(context) + "\n" + connection2.stateEndpoint() + "\n" + connection2.username + "\n" + connection2.profile).getBytes(StandardCharsets.UTF_8)));
+        return PackageTrust.hex(MessageDigest.getInstance("SHA-256").digest((AndroidGameIdentity.LOCAL_STATE_GENERATION + "\n" + origin + "\n" + currentNamespace(context) + "\n" + connection2.endpoint + "\n" + connection2.username + "\n" + connection2.profile).getBytes(StandardCharsets.UTF_8)));
     }
 
     static OnboardingProgress onboardingProgress(Context context, SecureConnectionStore.Connection connection2) {
@@ -431,8 +431,7 @@ final class SyncRuntime {
     }
 
     static boolean backendSupportsAutomatic(GameAccessBackend.Mode mode, GameAccessBackend.Capabilities capabilities) {
-        return mode != null && mode != GameAccessBackend.Mode.LEGACY_HELPER_BRIDGE && capabilities != null
-                && capabilities.exportSupported;
+        return mode != null && capabilities != null && capabilities.exportSupported;
     }
 
     static boolean automaticAllowed(Context context, SecureConnectionStore.Connection connection2) {

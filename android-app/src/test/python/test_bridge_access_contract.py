@@ -36,7 +36,7 @@ class BridgeAccessContract(unittest.TestCase):
 
     def test_access_does_not_validate_receipts_or_read_source_archives(self):
         source=(APP/'PackageTrust.java').read_text()
-        access=body(source,'static boolean requireBridgeForAccess(')
+        access=body(source,'static void requireBridgeForAccess(')
         self.assertIn('InstalledBridgeResolver.resolve',access)
         for forbidden in ('validatePrepared(', 'apkSetSha256(', 'sha256(', 'currentLocalCertificateSha256('):
             self.assertNotIn(forbidden,access)

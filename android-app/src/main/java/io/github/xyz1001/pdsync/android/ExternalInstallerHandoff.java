@@ -36,7 +36,7 @@ public final class ExternalInstallerHandoff {
         if (!selected.installationReceiptId().equals(preparation.currentReceiptId()))
             throw new IOException(AndroidMessages.EXTERNAL_INSTALLER_HANDOFF_03.text());
         GamePreparationService.PreparedPair pair = preparation.reloadPreparedForInstallation(selected);
-        if (pair == null || !pair.embeddedBridge() || pair.helperOnlyUpgrade || pair.gameApks.size() != 1
+        if (pair == null || !pair.embeddedBridge() || pair.gameApks.size() != 1
                 || !selected.installationReceiptId().equals(pair.installationReceiptId()))
             throw new IOException(AndroidMessages.EXTERNAL_INSTALLER_HANDOFF_04.text());
         ValidatedPreparationCache.requireUnchanged(pair);

@@ -454,39 +454,8 @@ public final class SaveBridgeProvider extends ContentProvider {
     }
 
     private Bundle recover() throws IOException, ErrnoException {
-        // Old pending journals describe allowlisted backups. Never replay them with
-        // whole-tree clearing semantics; leave their data and receipt untouched.
         if (pendingPresent()) throw new BridgeFailure("RECOVERY_REQUIRED", "Legacy restore needs its original recovery implementation");
-        if (!pendingPresent()) {
-            throw new BridgeFailure("NO_PENDING_RECOVERY", "There is no interrupted restore to recover");
-        }
-        this.stage = FileFailureDetails.Stage.READ_ARCHIVE;
-        validatePendingBackup();
-        this.stage = FileFailureDetails.Stage.CLEANUP;
-        restoreWorkspace().cleanupRecorded();
-        RestoreSession restoreSessionNewRestoreSession = newRestoreSession();
-        try {
-            try {
-                Bundle bundleRestorePending = restorePending(restoreSessionNewRestoreSession.handle, "recovery");
-                restoreSessionNewRestoreSession.committed = true;
-                if (restoreSessionNewRestoreSession != null) {
-                    restoreSessionNewRestoreSession.close();
-                }
-                return bundleRestorePending;
-            } catch (ErrnoException | IOException e) {
-                rememberFailure(e);
-                throw e;
-            }
-        } catch (Throwable th) {
-            if (restoreSessionNewRestoreSession != null) {
-                try {
-                    restoreSessionNewRestoreSession.close();
-                } catch (Throwable th2) {
-                    th.addSuppressed(th2);
-                }
-            }
-            throw th;
-        }
+        throw new BridgeFailure("NO_PENDING_RECOVERY", "There is no interrupted restore to recover");
     }
 
     private Bundle restorePending(RestoreWorkspace.Handle handle, String str) throws IOException, ErrnoException {
@@ -885,7 +854,7 @@ public final class SaveBridgeProvider extends ContentProvider {
     private void describeBinding(Bundle bundle) throws IOException {
         bundle.putInt("restoreWithoutBackupVersion", 1);
         GameBinding gameBindingBinding = this.guard.binding();
-        bundle.putString("bridgeMode", gameBindingBinding.embedded ? GameBinding.EMBEDDED_MODE : "legacy-helper");
+        bundle.putString("bridgeMode", GameBinding.EMBEDDED_MODE);
         bundle.putString("bridgeRuntimeVersion", gameBindingBinding.runtimeVersion);
         bundle.putString("providerPackage", gameBindingBinding.helperPackage);
         bundle.putBoolean("gameApplicationRunsInBridgeProcess", gameBindingBinding.embedded);

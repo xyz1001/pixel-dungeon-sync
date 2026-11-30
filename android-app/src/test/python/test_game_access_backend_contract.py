@@ -13,11 +13,12 @@ SERVICE = (ROOT / 'AutoSyncService.java').read_text()
 class GameAccessBackendContract(unittest.TestCase):
     def test_bridge_retains_direct_core_operations_and_explicit_modes(self):
         self.assertIn('class BridgeClient implements GameAccessBackend', CLIENT)
-        self.assertIn('embedded() ? Mode.EMBEDDED_BRIDGE : Mode.LEGACY_HELPER_BRIDGE',
+        self.assertIn('return Mode.EMBEDDED_BRIDGE;',
                       body(CLIENT, 'public Mode mode()'))
         self.assertIn('new Capabilities(true, true, false, true)', CLIENT)
         self.assertIn('return CAPABILITIES;', body(CLIENT, 'public Capabilities capabilities()'))
         self.assertNotIn('ROOT_DIRECT', CLIENT)
+        self.assertNotIn('LEGACY_HELPER_BRIDGE', CLIENT)
 
     def test_lifecycle_observation_is_unsupported_without_any_exchange(self):
         observer = body(CLIENT, 'public Observation observeLifecycle()')
@@ -54,7 +55,7 @@ class GameAccessBackendContract(unittest.TestCase):
         support = body(RUNTIME, 'static boolean backendSupportsAutomatic(')
         self.assertIn('exportSupported', support)
         self.assertNotIn('lifecycleObservation', support)
-        self.assertIn('LEGACY_HELPER_BRIDGE', support)
+        self.assertNotIn('LEGACY_HELPER_BRIDGE', support)
         for operation in ('inspectReady(', 'observeLifecycle(', 'probeRootAuthorization(', 'exportTo('):
             self.assertNotIn(operation, automatic)
         self.assertIn('OnboardingGate.allowsAutomatic(', automatic)

@@ -125,7 +125,6 @@ public final class ExternalInstallerHandoffChecks {
     private static void staleRejected() throws Exception {
         Fixture f = fixture(); GamePreparationService.currentId = UUID.randomUUID().toString(); rejects(f::prepare, "stale receipt");
         f = fixture(); f.pair.embedded = false; rejects(f::prepare, "legacy helper excluded");
-        f = fixture(); f.pair.helperOnlyUpgrade = true; rejects(f::prepare, "helper-only excluded");
         f = fixture(); ValidatedPreparationCache.unchanged = false; rejects(f::prepare, "source stamps changed");
     }
     private static void tamperRejected() throws Exception {

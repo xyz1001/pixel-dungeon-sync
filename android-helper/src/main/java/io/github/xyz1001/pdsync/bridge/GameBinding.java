@@ -8,7 +8,6 @@ import java.util.Map;
 
 
 public final class GameBinding {
-    private static final String LEGACY_ORIGIN = "32cd68da7bd2cdb467330cf33ca7c0e9b18eaae94ecf0b4b944313def1732f89";
     public static final String[] METADATA_NAMES = {"BOUND_GAME_PACKAGE", "BOUND_SHARED_USER_ID", "BOUND_ORIGIN_IDENTITY", "BOUND_NAMESPACE_ID", "BOUND_SOURCE_APK_SHA256", "BOUND_GAME_VERSION_CODE", "BOUND_GAME_VERSION_NAME"};
     public static final String EMBEDDED_MODE = "embedded-v1";
     public static final String RUNTIME_VERSION = "1";

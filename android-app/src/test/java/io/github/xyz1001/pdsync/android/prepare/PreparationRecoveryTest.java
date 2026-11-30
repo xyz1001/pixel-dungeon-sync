@@ -186,12 +186,6 @@ public final class PreparationRecoveryTest {
             check(InstalledPreparationReuse.requireMatch(localGame,receipt,LOCAL).originIdentity.equals(identity.originIdentity), "publisher identity receipt preserved");
             rejects(() -> InstalledPreparationReuse.requireMatch(localGame,receipt,CERT), "wrong local signer");
             rejects(() -> InstalledPreparationReuse.requiresReceipt(List.of(LOCAL),identity.sharedUid,null), "missing key with installed group");
-            HelperUpdatePolicy.Retained retained = new HelperUpdatePolicy.Retained(receipt,5,CERT,false);
-            InstalledPreparationReuse.Installed oldHelper = new InstalledPreparationReuse.Installed(identity.helperPackage,5,identity.sharedUid,List.of(LOCAL),List.of(CERT));
-            check(HelperUpdatePolicy.requireCompatible(retained,localGame,oldHelper,LOCAL,6) == identity, "compatible helper-only update");
-            rejects(() -> HelperUpdatePolicy.requireCompatible(retained,localGame,oldHelper,LOCAL,4), "helper downgrade");
-            rejects(() -> HelperUpdatePolicy.requireInstallAction(true,identity.gamePackage,identity.helperPackage,false), "helper update installing game");
-            rejects(() -> HelperUpdatePolicy.requireInstallAction(true,identity.helperPackage,identity.helperPackage,true), "helper update uninstall");
             for (int api : new int[]{26,27,28,36}) {
                 check(PreparationPlatform.requireSupportedApi(api) == api, "supported runtime API " + api);
                 check(LocalApkSigner.sourceCertificates(helper, proof, api).equals(List.of(CERT)), "bound PM-attested unsigned source at API " + api);

@@ -63,8 +63,6 @@ public final class GameAccessBackendChecks {
             check(support.lifecycleObservation == ((flags & 4) != 0), "Observation support is explicit");
             check(support.interruptedBackupRecovery == ((flags & 8) != 0), "Recovery support is explicit");
         }
-        check(GameAccessBackend.Mode.EMBEDDED_BRIDGE != GameAccessBackend.Mode.LEGACY_HELPER_BRIDGE,
-                "Legacy helper access is not mislabeled embedded");
         check(GameAccessBackend.Mode.ROOT_DIRECT != GameAccessBackend.Mode.EMBEDDED_BRIDGE,
                 "Future Root mode is distinguishable without selecting it");
     }

@@ -8,9 +8,6 @@ public final class AndroidMessages {
     public static final UiText SELECTED_APK_INSTALL_POLICY_01 = new UiText("android.SelectedApkInstallPolicy.01", "所选安装包记录已变化，请重新选择 APK 文件。", "The selected APK record has changed. Select the APK file again.");
     public static final UiText HELPER_ACTIVATION_POLICY_01 = new UiText("android.HelperActivationPolicy.01", "游戏内置存档桥激活入口的身份或进程不匹配，已停止启动。", "The embedded save bridge activation identity or process does not match. Launch stopped.");
     public static final UiText HELPER_ACTIVATION_POLICY_02 = new UiText("android.HelperActivationPolicy.02", "存档助手激活页面的身份或权限不匹配，已停止启动。", "The save helper activation identity or permissions do not match. Launch stopped.");
-    public static final UiText LEGACY_WEB_DAV_CONNECTION_FILE_01 = new UiText("android.LegacyWebDavConnectionFile.01", "旧版连接写入未完成，原文件已保留。", "The legacy connection could not be written. The original file has been preserved.");
-    public static final UiText LEGACY_WEB_DAV_CONNECTION_FILE_02 = new UiText("android.LegacyWebDavConnectionFile.02", "旧版连接数据已损坏。", "The legacy connection data is corrupt.");
-    public static final UiText LEGACY_WEB_DAV_CONNECTION_FILE_03 = new UiText("android.LegacyWebDavConnectionFile.03", "无法识别旧版连接格式。", "Unrecognized legacy connection format.");
     public static final UiText MANUAL_PAYMENT_COPY_01 = new UiText("android.ManualPaymentCopy.01", "赞赏时请备注用户名", "Include your username with your donation");
     public static final UiText MANUAL_PAYMENT_COPY_02 = new UiText("android.ManualPaymentCopy.02", "到期时间：未获取", "Expires: not retrieved");
     public static final UiText MANUAL_PAYMENT_COPY_03 = new UiText("android.ManualPaymentCopy.03", "到期时间：暂无", "Expires: unavailable");
@@ -74,7 +71,6 @@ public final class AndroidMessages {
     public static final UiText SYSTEM_CONFIRMATION_TOKEN_02 = new UiText("android.SystemConfirmationToken.02", "系统安装器的确认组件已被停用，无法打开安装界面。请取消当前请求或检查设备的安装器设置；应用不会自动启用系统组件。", "The system installer's confirmation component is disabled. Cancel this request or check the device's installer settings. This app will not enable system components automatically.");
     public static final UiText WEB_DAV_CONNECTION_FILE_01 = new UiText("android.WebDavConnectionFile.01", "同步档案名只支持 1–64 位英文字母、数字、下划线和短横线。", "Sync profile names must contain 1–64 English letters, digits, underscores, or hyphens.");
     public static final UiText WEB_DAV_CONNECTION_FILE_02 = new UiText("android.WebDavConnectionFile.02", "无法读取已保存的连接文件。原文件已保留；请重试读取，或重新填写并测试后保存。", "Cannot read the saved connection file. The original is preserved. Retry, or enter and test the connection again before saving.");
-    public static final UiText WEB_DAV_CONNECTION_FILE_03 = new UiText("android.WebDavConnectionFile.03", "旧版连接迁移失败，原加密文件已保留。请重试读取，或重新填写并测试后保存。", "Legacy connection migration failed. The original encrypted file is preserved. Retry, or enter and test the connection again before saving.");
     public static final UiText WEB_DAV_CONNECTION_FILE_05 = new UiText("android.WebDavConnectionFile.05", "无法保存连接文件，原连接未更改。编辑内容已保留；请检查可用存储空间后重试。", "Cannot save the connection file. The original connection is unchanged and your edits are preserved. Check free storage and try again.");
     public static final UiText INSTALLED_BRIDGE_RESOLVER_01 = new UiText("android.InstalledBridgeResolver.01", "游戏应用元数据不可用", "Game application metadata is unavailable");
     public static final UiText INSTALLED_BRIDGE_RESOLVER_02 = new UiText("android.InstalledBridgeResolver.02", "存档桥组件存在歧义", "Ambiguous bridge components");
@@ -288,7 +284,6 @@ public final class AndroidMessages {
     public static final UiText INSTALLATION_READINESS_43 = new UiText("android.InstallationReadiness.43", "已安装，签名及完整 APK 内容已核对", "Installed; signature and complete APK contents verified");
     public static final UiText INSTALLATION_READINESS_44 = new UiText("android.InstallationReadiness.44", "无需独立安装", "No separate installation needed");
     public static final UiText INSTALLATION_READINESS_45 = new UiText("android.InstallationReadiness.45", "尚未完成核验", "Verification incomplete");
-    public static final UiText SECURE_CONNECTION_STORE_01 = new UiText("android.SecureConnectionStore.01", "旧版连接密钥不可用。", "The legacy connection key is unavailable.");
     public static final UiText INSTALLED_BRIDGE_BINDING_01 = new UiText("android.InstalledBridgeBinding.01", "已安装存档桥绑定无效", "Invalid installed bridge binding");
     public static final UiText INSTALLED_BRIDGE_BINDING_02 = new UiText("android.InstalledBridgeBinding.02", "已安装 APK 路径无效", "Invalid installed APK path");
     public static final UiText INSTALLED_BRIDGE_BINDING_03 = new UiText("android.InstalledBridgeBinding.03", "已安装 APK 路径重复", "Duplicate installed APK path");

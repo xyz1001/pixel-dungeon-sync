@@ -33,9 +33,8 @@ class AndroidSyncFacade internal constructor(
   constructor(root:Path, connection:AndroidConnection, bridge:AndroidGameBridge, identity:AndroidGameIdentity, beforeRequest:WebDavRequestCheck, deviceLabel:String):
    this(root,connection,bridge,identity,null,sharedControlledSessions,beforeRequest,deviceLabel={deviceLabel})
  private val validatedConnection=AppConfig(endpoint=connection.endpoint,profile=connection.profile,username=connection.username).validated()
- private val validatedStateConnection=validatedConnection.copy(endpoint=connection.stateEndpoint).validated()
  private val adapter=AndroidGameAdapter(identity)
- private val scope=hash(listOf(AndroidGameIdentity.LOCAL_STATE_GENERATION,validatedStateConnection.endpoint,validatedConnection.profile,connection.username,identity.packageName,identity.originalSourceIdentity,identity.namespace).joinToString("\n").encodeToByteArray())
+ private val scope=hash(listOf(AndroidGameIdentity.LOCAL_STATE_GENERATION,validatedConnection.endpoint,validatedConnection.profile,connection.username,identity.packageName,identity.originalSourceIdentity,identity.namespace).joinToString("\n").encodeToByteArray())
  private val base=SafePaths.checked(workspaceRoot).also { Files.createDirectories(it) }
  private val workspace=SafePaths.checked(base.resolve("connections").resolve(scope)).also { Files.createDirectories(it) }
  private val mirror=SafePaths.checked(workspace.resolve("mirror")).also { Files.createDirectories(it) }
@@ -45,7 +44,7 @@ class AndroidSyncFacade internal constructor(
  private val journalPath=journals.resolve("${identity.originalSourceIdentity}.json")
  private val owner=Any()
  private val mutationEpoch=sharedMutationEpochs.computeIfAbsent(base) { AtomicLong() }
- private val config=validatedStateConnection.copy(saveRoot=mirror.toString(),targetGame="android-package:${identity.packageName}")
+ private val config=validatedConnection.copy(saveRoot=mirror.toString(),targetGame="android-package:${identity.packageName}")
  private var pinnedTarget:AndroidGameTarget?=null
  private val versions=AndroidProfileVersions(identity,adapter,::verifiedTarget)
  private val store:AppendStore by lazy {

@@ -10,7 +10,6 @@ import pdsync.android.app.AndroidGameBridge;
 public interface GameAccessBackend extends AndroidGameBridge {
     enum Mode {
         EMBEDDED_BRIDGE,
-        LEGACY_HELPER_BRIDGE,
         ROOT_DIRECT
     }
 

@@ -528,10 +528,6 @@ class MainActivity extends android.app.Activity {
             }
         }
 
-        a = selectedSingle(); a.specialHelperInput = true; click(a);
-        require(a.chooserLaunches == 0 && a.installer.installs == 1 && a.intentLaunches == 1,
-                "Special helper input does not use ordinary single-game APK handoff");
-
         a = selectedSingle(); a.pauseAfterPrepare = true; click(a);
         require(a.chooserLaunches == 0 && a.installer.externalPrepares == 0,
                 "Background preparation cannot open default installer");

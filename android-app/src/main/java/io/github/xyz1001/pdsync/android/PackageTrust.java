@@ -13,13 +13,8 @@ import io.github.xyz1001.pdsync.android.prepare.GamePreparationService;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -92,61 +87,15 @@ public final class PackageTrust {
         requireBridgeForExchange(context, preparedPair, str);
     }
 
-    static boolean requireBridgeForExchange(Context context, GamePreparationService.PreparedPair preparedPair, String str) throws Exception {
-        if (preparedPair == null) {
+    static void requireBridgeForExchange(Context context, GamePreparationService.PreparedPair preparedPair, String str) throws Exception {
+        if (preparedPair == null || !preparedPair.embeddedBridge()) {
             throw new SecurityException(AndroidMessages.PACKAGE_TRUST_02.text());
         }
-        if (preparedPair.embeddedBridge()) {
-            requireEmbeddedBridge(context, preparedPair, str);
-            return false;
-        }
-        boolean z = preparedPair.legacyUnboundHelper;
-        if (z) {
-            if (!legacyRecoveryIdentityAllowed(legacyRecoveryMarkerPresent(context.getFilesDir()), preparedPair.legacyIdentity, preparedPair.legacyUnboundHelper, preparedPair.gamePackage, preparedPair.helperPackage, preparedPair.sharedUid, preparedPair.authority, preparedPair.originIdentity)) {
-                throw new SecurityException(AndroidMessages.PACKAGE_TRUST_03.text());
-            }
-            new GamePreparationService(context).validatePrepared(preparedPair);
-        }
-        if (str == null || !str.matches("[a-fA-F0-9]{64}")) {
-            throw new SecurityException(AndroidMessages.PACKAGE_TRUST_04.text());
-        }
-        PackageManager packageManager = context.getPackageManager();
-        PackageInfo packageInfoInstalled = installed(context, preparedPair.helperPackage);
-        PackageInfo packageInfoInstalled2 = installed(context, preparedPair.gamePackage);
-        PackageInfo packageInfoInstalled3 = installed(context, context.getPackageName());
-        if (!signer(packageInfoInstalled).equalsIgnoreCase(str) || !signer(packageInfoInstalled2).equalsIgnoreCase(str)) {
-            throw new BridgeDiagnostics.TrustFailure("LOCAL_SIGNER_MISMATCH", AndroidMessages.PACKAGE_TRUST_05);
-        }
-        if (packageInfoInstalled.applicationInfo == null || packageInfoInstalled2.applicationInfo == null || packageInfoInstalled3.applicationInfo == null || packageInfoInstalled.applicationInfo.uid != packageInfoInstalled2.applicationInfo.uid || packageInfoInstalled.applicationInfo.uid == packageInfoInstalled3.applicationInfo.uid || !preparedPair.sharedUid.equals(packageInfoInstalled2.sharedUserId) || !preparedPair.sharedUid.equals(packageInfoInstalled.sharedUserId)) {
-            throw new BridgeDiagnostics.TrustFailure("SHARED_UID_MISMATCH", AndroidMessages.PACKAGE_TRUST_06);
-        }
-        String[] packagesForUid = packageManager.getPackagesForUid(packageInfoInstalled.applicationInfo.uid);
-        if (packagesForUid == null || packagesForUid.length != 2 || !new HashSet(Arrays.asList(packagesForUid)).equals(new HashSet(Arrays.asList(preparedPair.gamePackage, preparedPair.helperPackage)))) {
-            throw new BridgeDiagnostics.TrustFailure("SHARED_UID_MEMBERS_MISMATCH", AndroidMessages.PACKAGE_TRUST_07);
-        }
-        String[] packagesForUid2 = packageManager.getPackagesForUid(packageInfoInstalled3.applicationInfo.uid);
-        if (!"io.github.xyz1001.pdsync.android".equals(context.getPackageName()) || packagesForUid2 == null || packagesForUid2.length != 1 || !context.getPackageName().equals(packagesForUid2[0])) {
-            throw new SecurityException(AndroidMessages.PACKAGE_TRUST_08.text());
-        }
-        ProviderInfo providerInfoResolveContentProvider = packageManager.resolveContentProvider(preparedPair.authority, 0);
-        if (providerInfoResolveContentProvider == null || !preparedPair.helperPackage.equals(providerInfoResolveContentProvider.packageName) || !providerInfoResolveContentProvider.exported || providerInfoResolveContentProvider.grantUriPermissions || !"io.github.xyz1001.pdsync.bridge.SaveBridgeProvider".equals(providerInfoResolveContentProvider.name) || !"io.github.xyz1001.pdsync.android.ACCESS_BRIDGE".equals(providerInfoResolveContentProvider.readPermission) || !"io.github.xyz1001.pdsync.android.ACCESS_BRIDGE".equals(providerInfoResolveContentProvider.writePermission)) {
-            throw new BridgeDiagnostics.TrustFailure("PROVIDER_IDENTITY_OR_PERMISSION_INVALID", AndroidMessages.PACKAGE_TRUST_09);
-        }
-        if (z) {
-            if (preparedPair.signingCertificateSha256.equalsIgnoreCase(str) && apkSetSha256(installedApks(packageInfoInstalled2)).equals(apkSetSha256(preparedPair.gameApks)) && apkSetSha256(installedApks(packageInfoInstalled)).equals(apkSetSha256(Collections.singletonList(preparedPair.helperApk))) && legacyRecoveryMarkerPresent(context.getFilesDir())) {
-                return true;
-            }
-            throw new SecurityException(AndroidMessages.PACKAGE_TRUST_10.text());
-        }
-        Bundle bundle = packageInfoInstalled.applicationInfo.metaData;
-        if (bundle != null && preparedPair.gamePackage.equals(bundle.getString("io.github.xyz1001.pdsync.BOUND_GAME_PACKAGE")) && preparedPair.originIdentity.equals(bundle.getString("io.github.xyz1001.pdsync.BOUND_ORIGIN_IDENTITY")) && preparedPair.sharedUid.equals(bundle.getString("io.github.xyz1001.pdsync.BOUND_SHARED_USER_ID")) && preparedPair.sourceApkSetSha256.equals(bundle.getString("io.github.xyz1001.pdsync.BOUND_SOURCE_APK_SHA256"))) {
-            return false;
-        }
-        throw new BridgeDiagnostics.TrustFailure("HELPER_BINDING_MISMATCH", AndroidMessages.PACKAGE_TRUST_11);
+        requireEmbeddedBridge(context, preparedPair, str);
     }
 
     /** First-page metadata gate: deliberately excludes receipt/APK hashing and key access. */
-    static boolean requireBridgeForAccess(Context context, GamePreparationService.PreparedPair pair) throws Exception {
+    static void requireBridgeForAccess(Context context, GamePreparationService.PreparedPair pair) throws Exception {
         if (pair == null || !pair.embeddedBridge())
             throw new SecurityException(AndroidMessages.BRIDGE_CLIENT_04.text());
         InstalledBridgeBinding binding = InstalledBridgeResolver.resolve(context, pair.gamePackage);
@@ -157,7 +106,6 @@ public final class PackageTrust {
                 || !pair.bridgeRuntimeVersion.equals(binding.bridgeRuntimeVersion)
                 || !pair.signingCertificateSha256.equalsIgnoreCase(binding.signingCertificateSha256))
             throw new SecurityException(AndroidMessages.PACKAGE_TRUST_12.text());
-        return false;
     }
 
     private static void requireEmbeddedBridge(Context context, GamePreparationService.PreparedPair pair, String localSigner) throws Exception {
@@ -207,19 +155,6 @@ public final class PackageTrust {
 
     private static boolean emptyPermission(String permission) {
         return permission == null || permission.isEmpty();
-    }
-
-    static boolean legacyRecoveryIdentityAllowed(boolean z, boolean z2, boolean z3, String str, String str2, String str3, String str4, String str5) {
-        return z && z2 && z3 && "com.shatteredpixel.shatteredpixeldungeon".equals(str) && "io.github.xyz1001.pdsync.bridge".equals(str2) && "io.github.xyz1001.pdsync.shared".equals(str3) && "io.github.xyz1001.pdsync.bridge.saves".equals(str4) && "32cd68da7bd2cdb467330cf33ca7c0e9b18eaae94ecf0b4b944313def1732f89".equals(str5);
-    }
-
-    static boolean legacyRecoveryMarkerPresent(File file) throws IOException {
-        File file2 = new File(file.getCanonicalFile(), "sync");
-        if (!file2.getCanonicalFile().equals(file2.getAbsoluteFile())) {
-            return false;
-        }
-        File file3 = new File(file2, "android-restore.json");
-        return Files.isRegularFile(file3.toPath(), LinkOption.NOFOLLOW_LINKS) && file3.length() > 0 && file3.length() <= 16777216;
     }
 
     public static List<File> installedApks(PackageInfo packageInfo) throws IOException {

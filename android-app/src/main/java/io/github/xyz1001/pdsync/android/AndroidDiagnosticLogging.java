@@ -105,8 +105,7 @@ final class AndroidDiagnosticLogging {
         }
     }
     static DiagnosticDetails.Builder readinessDetails(InstallationReadiness state, String code) {
-        return DiagnosticDetails.builder().mode(state.rootDirect ? "ROOT_DIRECT"
-                : state.embeddedBridge ? "EMBEDDED_BRIDGE" : "LEGACY_HELPER_BRIDGE")
+        return DiagnosticDetails.builder().mode(state.rootDirect ? "ROOT_DIRECT" : "EMBEDDED_BRIDGE")
                 .readinessCode(code).access(state.access.name()).gamePackageStatus(state.game.name())
                 .helperPackageStatus(state.helper.name()).identityVerified(state.identityVerified)
                 .systemRequestActive(state.systemRequestActive).restorePending(state.restorePending)

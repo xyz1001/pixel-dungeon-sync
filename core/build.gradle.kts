@@ -1,4 +1,4 @@
-plugins { application; kotlin("jvm"); kotlin("plugin.serialization") }
+plugins { kotlin("jvm"); kotlin("plugin.serialization") }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
@@ -15,7 +15,3 @@ tasks.test {
 }
 
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-
-application { mainClass = "pdsync.DemoKt" }
-
-tasks.withType<JavaExec>().configureEach { workingDir(rootProject.projectDir) }

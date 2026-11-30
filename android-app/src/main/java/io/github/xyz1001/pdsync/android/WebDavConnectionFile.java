@@ -26,7 +26,6 @@ import java.util.Properties;
 final class WebDavConnectionFile {
     static final String FILE_NAME = "webdav.properties";
     static final String OFFICIAL_ROOT_ENDPOINT = "https://webdav.xyz1001.top/";
-    static final String LEGACY_OFFICIAL_ENDPOINT = "https://webdav.xyz1001.top/dav/";
     private static final int MAX_BYTES = 65536;
     // All instances share the app-private connection record; migrations must not race user saves.
     private static final Object FILE_LOCK = new Object();
@@ -63,10 +62,6 @@ final class WebDavConnectionFile {
         void writeAndSync(Path path, byte[] bArr) throws IOException;
     }
 
-    interface LegacyReader {
-        Value load() throws Exception;
-    }
-
     static class Value {
         public static final String PROVIDER_CUSTOM = "custom";
         public static final String PROVIDER_OFFICIAL = "official";
@@ -76,11 +71,6 @@ final class WebDavConnectionFile {
         public final String username;
         // Explicit UI provenance, not authentication. Only the exact official root retains its old local key.
         public final String provider;
-
-        public boolean retainsLegacyOfficialScope() {
-            return PROVIDER_OFFICIAL.equals(provider) && OFFICIAL_ROOT_ENDPOINT.equals(endpoint);
-        }
-        public String stateEndpoint() { return retainsLegacyOfficialScope() ? LEGACY_OFFICIAL_ENDPOINT : endpoint; }
 
         Value(String str, String str2, String str3, String str4) {
             this(str, str2, str3, str4, PROVIDER_CUSTOM);
@@ -157,40 +147,11 @@ final class WebDavConnectionFile {
                         required(properties, "password"), required(properties, "profile"),
                         properties.getProperty("provider"));
                 value.validate();
-                // Never infer provenance from the URL. Unmarked/custom and near-match URLs stay intact.
-                if (Value.PROVIDER_OFFICIAL.equals(value.provider)
-                        && LEGACY_OFFICIAL_ENDPOINT.equals(properties.getProperty("endpoint"))) {
-                    Value migrated = new Value(OFFICIAL_ROOT_ENDPOINT, value.username, value.password,
-                            value.profile, value.provider);
-                    properties.setProperty("endpoint", migrated.endpoint);
-                    // Preserve all other settings; commit atomically before exposing the new endpoint.
-                    writeProperties(properties);
-                    return migrated;
-                }
                 return value;
             } catch (IOException | RuntimeException invalid) {
                 throw new IOException(AndroidMessages.WEB_DAV_CONNECTION_FILE_02.text());
             } finally {
                 if (bytes != null) Arrays.fill(bytes, (byte) 0);
-            }
-        }
-    }
-
-    Value loadOrMigrate(LegacyReader legacyReader) throws Exception {
-        synchronized (FILE_LOCK) {
-            Value valueLoad = load();
-            if (valueLoad != null) {
-                return valueLoad;
-            }
-            try {
-                Value valueLoad2 = legacyReader.load();
-                if (valueLoad2 == null) {
-                    return null;
-                }
-                save(valueLoad2);
-                return valueLoad2;
-            } catch (Exception unused) {
-                throw new IOException(AndroidMessages.WEB_DAV_CONNECTION_FILE_03.text());
             }
         }
     }

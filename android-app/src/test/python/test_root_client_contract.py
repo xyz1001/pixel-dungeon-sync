@@ -38,7 +38,7 @@ class RootClientContract(unittest.TestCase):
         self.assertIn('backendSupportsAutomatic(access.mode(), access.capabilities())', text)
         self.assertIn('&& capabilities.exportSupported;', text)
         self.assertNotIn('&& capabilities.lifecycleObservation', text)
-        self.assertIn('mode != GameAccessBackend.Mode.LEGACY_HELPER_BRIDGE', text)
+        self.assertNotIn('LEGACY_HELPER_BRIDGE', text)
 
     def test_root_opt_in_never_probes_from_lookup(self):
         runtime = (BASE / 'SyncRuntime.java').read_text()

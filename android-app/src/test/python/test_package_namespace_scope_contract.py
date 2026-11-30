@@ -65,8 +65,7 @@ public class NamespaceScopeChecks {
  }
  static class SecureConnectionStore {
   static class Connection {
-   String username = "existing-user", profile = "custom-profile";
-   String stateEndpoint() { return "https://example.test/retained-endpoint/"; }
+   String endpoint = "https://example.test/retained-endpoint/", username = "existing-user", profile = "custom-profile";
   }
  }
  static class PackageTrust {
@@ -87,8 +86,8 @@ public class NamespaceScopeChecks {
      Context context = new Context(); context.mode = mode; context.source = source;
      if (override != null) context.preferences.values.put("namespace." + source, override);
      String oldNamespace = override == null ? "android-" + source : override;
-     String oldScope = PackageTrust.hex(MessageDigest.getInstance("SHA-256").digest((source + "\n" + oldNamespace + "\n" + connection.stateEndpoint() + "\n" + connection.username + "\n" + connection.profile).getBytes(StandardCharsets.UTF_8)));
-     String expectedScope = PackageTrust.hex(MessageDigest.getInstance("SHA-256").digest(("package-current-v1\n" + source + "\ncanonical:org.example.game\n" + connection.stateEndpoint() + "\n" + connection.username + "\n" + connection.profile).getBytes(StandardCharsets.UTF_8)));
+     String oldScope = PackageTrust.hex(MessageDigest.getInstance("SHA-256").digest((source + "\n" + oldNamespace + "\n" + connection.endpoint + "\n" + connection.username + "\n" + connection.profile).getBytes(StandardCharsets.UTF_8)));
+     String expectedScope = PackageTrust.hex(MessageDigest.getInstance("SHA-256").digest(("package-current-v1\n" + source + "\ncanonical:org.example.game\n" + connection.endpoint + "\n" + connection.username + "\n" + connection.profile).getBytes(StandardCharsets.UTF_8)));
      check(currentCloudNamespace(context).equals("canonical:org.example.game"));
      check(currentNamespace(context).equals("canonical:org.example.game"));
      check(currentGameIdentity(context).source.equals(source));
