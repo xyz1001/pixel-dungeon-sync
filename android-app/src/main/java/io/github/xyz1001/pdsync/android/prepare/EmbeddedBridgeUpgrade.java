@@ -4,10 +4,8 @@ import java.io.*;
 import java.util.*;
 import java.util.zip.*;
 
-/** Constrained replacement of an independently recognized runtime, preserving all other source bytes. */
+/** Constrained replacement of an isolated bridge runtime, preserving all other source bytes. */
 final class EmbeddedBridgeUpgrade {
-    // Extracted from published code45 APK aa839df6...311e5, never inferred from a signing certificate.
-    static final String CODE45_RUNTIME = "92aa07a4ebc64ccc9f78d3dae160afe191a342e7596c5e4b26cf56eb3699893d";
     final BinaryManifestPatch.BridgeBinding binding;
     final ApkArchive.InjectedDex runtime;
     private EmbeddedBridgeUpgrade(BinaryManifestPatch.BridgeBinding binding, ApkArchive.InjectedDex runtime) {
@@ -18,7 +16,7 @@ final class EmbeddedBridgeUpgrade {
         if (sources.isEmpty()) throw new IOException("Missing embedded APK set");
         BinaryManifestPatch.BridgeBinding binding = BinaryManifestPatch.readProviderBinding(ApkArchive.manifest(sources.get(0)));
         if (binding == null) return null;
-        String currentHash = ApkArchive.sha256(currentRuntime); ApkArchive.InjectedDex recognized = null;
+        ApkArchive.InjectedDex recognized = null;
         Set<String> bridgeNames = PayloadInventory.classNames(PayloadInventory.readRuntime(currentRuntime));
         for (int index = 0; index < sources.size(); index++) {
             File source = sources.get(index);
@@ -35,8 +33,6 @@ final class EmbeddedBridgeUpgrade {
                     for (String name : classes) if (name.startsWith("Lio/github/xyz1001/pdsync/bridge/") || bridgeNames.contains(name)) bridge = true;
                     if (!bridge) continue;
                     if (index != 0 || recognized != null) throw new IOException("Ambiguous embedded runtime DEX ownership");
-                    if (!entry.getValue().equals(currentHash) && !entry.getValue().equals(CODE45_RUNTIME))
-                        throw new IOException("Unknown historical embedded runtime; original-source receipt is required");
                     String last = dexCount == 1 ? "classes.dex" : "classes" + dexCount + ".dex";
                     if (!last.equals(entry.getKey())) throw new IOException("Embedded runtime is not the isolated appended DEX boundary");
                     for (String name : classes) if (!name.startsWith("Lio/github/xyz1001/pdsync/bridge/"))
