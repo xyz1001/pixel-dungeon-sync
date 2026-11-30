@@ -1,0 +1,65 @@
+name: Sign existing Android artifact
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'Completed packages.yml push run ID'
+        required: true
+        type: string
+      release_tag:
+        description: 'Stable release tag'
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python3 tools/ci/release_android_source.py
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/pdsync-unsigned
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install pinned APK tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
+      - name: Sign and verify APK without publication
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PDSYNC_KEYSTORE_BASE64: ${{ secrets.PDSYNC_KEYSTORE_BASE64 }}
+          PDSYNC_KEY_ALIAS: ${{ secrets.PDSYNC_KEY_ALIAS }}
+          PDSYNC_STORE_PASSWORD: ${{ secrets.PDSYNC_STORE_PASSWORD }}
+          PDSYNC_KEY_PASSWORD: ${{ secrets.PDSYNC_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          cp "$RUNNER_TEMP/pdsync-unsigned/PDSync-android-unsigned.apk" dist/PDSync-android-unsigned.apk
+          python3 tools/ci/release.py --android-only --manifest "$RUNNER_TEMP/pdsync-source-manifest.xml"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-android-${{ inputs.release_tag }}
+          path: |
+            dist/*-android.apk
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

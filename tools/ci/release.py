@@ -14,9 +14,7 @@ def run(*args, capture=False):
     return subprocess.run([str(x) for x in args],check=True,text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
 
-def main(verify_only=False):
-    tag=None if verify_only else os.environ['RELEASE_TAG']
-    v=version(tag=tag)
+def sign_android(v):
     for key in ('PDSYNC_KEYSTORE_BASE64','PDSYNC_KEY_ALIAS','PDSYNC_STORE_PASSWORD','PDSYNC_KEY_PASSWORD'):
         if not os.environ.get(key): raise SystemExit('Missing required signing secret: '+key)
     out=ROOT/'dist'
@@ -39,6 +37,17 @@ def main(verify_only=False):
         certs=re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)$',verify,re.M)
         if certs != [pin]: raise SystemExit('Release signer must match the retained application certificate fingerprint')
     run(sdk/'zipalign','-c','-P','16','4',apk)
+    return apk, pin
+
+def main(verify_only=False, android_only=False, manifest=None):
+    tag=None if verify_only and not android_only else os.environ['RELEASE_TAG']
+    v=version(manifest=manifest, tag=tag) if manifest else version(tag=tag)
+    apk, pin=sign_android(v)
+    out=ROOT/'dist'
+    if android_only:
+        (out/'SHA256SUMS.txt').write_text(hashlib.sha256(apk.read_bytes()).hexdigest()+'  '+apk.name+'\n')
+        print('ANDROID_SIGNING_VALIDATION_OK: APK certificate SHA256 '+pin)
+        return
     names=[apk.name,f'PDSync-{v["name"]}-windows-x64.exe',f'PDSync-{v["name"]}-windows-x64-portable.zip',
            f'PDSync-{v["name"]}-linux-x64.deb',f'PDSync-{v["name"]}-linux-x64.pkg.tar.zst',f'PDSync-{v["name"]}-darwin-arm64.dmg']
     for name in names:
@@ -83,4 +92,8 @@ def release_exists(tag):
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--verify-only',action='store_true',help='Sign and check artifacts without any GitHub Release operation')
-    main(verify_only=parser.parse_args().verify_only)
+    parser.add_argument('--android-only',action='store_true',help='Sign and verify only Android; never publish')
+    parser.add_argument('--manifest',type=Path,help='Trusted manifest for Android-only signing')
+    args=parser.parse_args()
+    if args.manifest and not args.android_only: parser.error('--manifest requires --android-only')
+    main(verify_only=args.verify_only,android_only=args.android_only,manifest=args.manifest)
