@@ -22,26 +22,28 @@ class DesktopJarSavePathsTest {
  @Test fun titleAndVendorSelectDifferentGameDirectories() {
   val original=jar("original.jar","Shattered Pixel Dungeon","com.shatteredpixel.shatteredpixeldungeon")
   val mod=jar("mod.jar","Transformation Pixel Dungeon","com.otherteam.game")
-  val linux=SavePathContext("Linux",temp.toString(),mapOf("XDG_DATA_HOME" to temp.resolve("data").toString()))
-  assertEquals(temp.resolve("data/.shatteredpixel/shattered-pixel-dungeon"),DesktopJarSavePaths.resolve(original.toString(),linux))
-  assertEquals(temp.resolve("data/.otherteam/transformation-pixel-dungeon"),DesktopJarSavePaths.resolve(mod.toString(),linux))
+  // Foreign-platform rules require Unix-shaped inputs even on the Windows Path provider.
+  val linux=SavePathContext("Linux","/fixture",mapOf("XDG_DATA_HOME" to "/fixture/data"))
+  assertEquals(Path.of("/fixture/data/.shatteredpixel/shattered-pixel-dungeon").toAbsolutePath(),DesktopJarSavePaths.resolve(original.toString(),linux))
+  assertEquals(Path.of("/fixture/data/.otherteam/transformation-pixel-dungeon").toAbsolutePath(),DesktopJarSavePaths.resolve(mod.toString(),linux))
   assertEquals("shattered",DesktopJarSavePaths.bind(original.toString(),linux).adapter.id)
   assertEquals(GameCloudIdentity.namespace("com.otherteam.game"),DesktopJarSavePaths.bind(mod.toString(),linux).adapter.id)
   assertNotEquals(DesktopJarSavePaths.bind(original.toString(),linux).adapter.id,DesktopJarSavePaths.bind(mod.toString(),linux).adapter.id)
-  val mac=SavePathContext("Mac OS X",temp.toString())
-  assertEquals(temp.resolve("Library/Application Support/Transformation Pixel Dungeon"),DesktopJarSavePaths.resolve(mod.toString(),mac))
+  val mac=SavePathContext("Mac OS X","/fixture")
+  assertEquals(Path.of("/fixture/Library/Application Support/Transformation Pixel Dungeon").toAbsolutePath(),DesktopJarSavePaths.resolve(mod.toString(),mac))
   val windows=SavePathContext("Windows 10","C:/Users/Fixture")
   assertEquals(Path.of("C:/Users/Fixture/AppData/Roaming/.otherteam/Transformation Pixel Dungeon").toAbsolutePath(),DesktopJarSavePaths.resolve(mod.toString(),windows))
  }
  @Test fun missingAndUnsafeMetadataNeverFallBackToOriginalGame() {
-  val linux=SavePathContext("Linux",temp.toString())
+  val linux=SavePathContext("Linux","/fixture")
   for(jar in listOf(jar("missing.jar",null,null),jar("unsafe.jar","../other","com.vendor.game"),jar("vendor.jar","Game","com../evil"))) {
    assertFails { DesktopJarSavePaths.resolve(jar.toString(),linux) }
   }
  }
  @Test fun changedJarIdentityInvalidatesExistingBinding() {
   val file=jar("game.jar","Game","com.vendor.game")
-  val binding=DesktopJarSavePaths.bind(file.toString(),SavePathContext("Linux",temp.toString()))
+  val os=if(System.getProperty("os.name").contains("Windows")) "Windows 10" else "Linux"
+  val binding=DesktopJarSavePaths.bind(file.toString(),SavePathContext(os,temp.toString()))
   binding.location.resolve()
   jar("game.jar","Game","com.other.game")
   assertFails { binding.location.resolve() }
