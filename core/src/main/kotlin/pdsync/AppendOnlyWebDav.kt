@@ -70,7 +70,7 @@ class AppendOnlyWebDav(
  private val writeClient = this.client.newBuilder().addNetworkInterceptor { chain ->
   val response = chain.proceed(chain.request())
   if (response.code !in setOf(200, 201, 204) && !(chain.request().method=="DELETE" && response.code==404)) {
-   val error = WebDavException(response.code)
+   val error = WebDavException(response.code, chain.request().method)
    response.close()
    throw error
   }

@@ -602,6 +602,7 @@ public final class MainActivity extends ComponentActivity implements SharedConne
             return;
         }
         final DiagnosticTrace trace = DiagnosticLog.begin(action, false);
+        final boolean officialAccount = isOfficialAccount(this.connection);
         cancelDetachedHomeRead();
         invalidatePathPreview();
         if (!preserveAutomaticHistory) this.automaticHistoryState.outcome = null;
@@ -627,13 +628,13 @@ public final class MainActivity extends ComponentActivity implements SharedConne
             @Override // java.lang.Runnable
             public final void run() {
                 queueWait.close();
-                MainActivity.this.m150lambda$work$2$iogithubxyz1001pdsyncandroidMainActivity(task, done, trace);
+                MainActivity.this.m150lambda$work$2$iogithubxyz1001pdsyncandroidMainActivity(task, done, trace, officialAccount);
             }
         });
     }
 
     /* renamed from: lambda$work$2$io-github-xyz1001-pdsync-android-MainActivity, reason: not valid java name */
-    /* synthetic */ void m150lambda$work$2$iogithubxyz1001pdsyncandroidMainActivity(Task task, final Done done, final DiagnosticTrace trace) {
+    /* synthetic */ void m150lambda$work$2$iogithubxyz1001pdsyncandroidMainActivity(Task task, final Done done, final DiagnosticTrace trace, final boolean officialAccount) {
         final Object objRun;
         try (AndroidDiagnosticLogging.Scope ignored = AndroidDiagnosticLogging.bind(trace)) {
             trace.record(AndroidDiagnosticLogging.stage(trace.getAction()), DiagnosticResult.STARTED);
@@ -670,7 +671,7 @@ public final class MainActivity extends ComponentActivity implements SharedConne
                 public final void run() {
                     try {
                         if (MainActivity.this.isDestroyed()) uiCompletion.canceled();
-                        MainActivity.this.m149lambda$work$1$iogithubxyz1001pdsyncandroidMainActivity(e);
+                        MainActivity.this.m149lambda$work$1$iogithubxyz1001pdsyncandroidMainActivity(e, trace.getAction(), officialAccount);
                     } catch (RuntimeException | Error failure) {
                         uiCompletion.failed(failure);
                         throw failure;
@@ -725,7 +726,7 @@ public final class MainActivity extends ComponentActivity implements SharedConne
     }
 
     /* renamed from: lambda$work$1$io-github-xyz1001-pdsync-android-MainActivity, reason: not valid java name */
-    /* synthetic */ void m149lambda$work$1$iogithubxyz1001pdsyncandroidMainActivity(Exception exc) {
+    /* synthetic */ void m149lambda$work$1$iogithubxyz1001pdsyncandroidMainActivity(Exception exc, DiagnosticAction action, boolean officialAccount) {
         if (isDestroyed()) {
             return;
         }
@@ -734,7 +735,13 @@ public final class MainActivity extends ComponentActivity implements SharedConne
             this.sharedReloadPending = false;
             this.connectionLoadError = COULD_NOT_READ_CONNECTION_SETTINGS_PLEASE_2.text();
         }
-        if (!(exc instanceof StaleArchiveReadException)) reportError(exc);
+        if (!(exc instanceof StaleArchiveReadException)) {
+            reportError(exc);
+            if (BridgeDiagnostics.code(exc) == null) {
+                pdsync.i18n.UiText hint = pdsync.i18n.ManualUploadFailureMessage.find(action, officialAccount, exc);
+                if (hint != null) this.notice = hint.text();
+            }
+        }
         rememberCurrentAutomaticHistory();
         render();
         drainReadinessRefresh();

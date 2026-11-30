@@ -1,0 +1,287 @@
+diff --git a/internal/common/connection.go b/internal/common/connection.go
+index b5b2e0c..6009b5c 100644
+--- a/internal/common/connection.go
++++ b/internal/common/connection.go
+@@ -1572,6 +1572,7 @@ func (c *BaseConnection) HasSpace(checkFiles, getUsage bool, requestPath string)
+ 		c.Log(logger.LevelDebug, "quota exceed for user %q, request path %q, num files: %d/%d, size: %d/%d check files: %t",
+ 			c.User.Username, requestPath, result.UsedFiles, result.QuotaFiles, result.UsedSize, result.QuotaSize, checkFiles)
+ 		result.HasSpace = false
++		result.QuotaExceeded = true
+ 		return result, transferQuota
+ 	}
+ 	return result, transferQuota
+diff --git a/internal/vfs/vfs.go b/internal/vfs/vfs.go
+index a9d45a7..e3b8976 100644
+--- a/internal/vfs/vfs.go
++++ b/internal/vfs/vfs.go
+@@ -291,13 +291,14 @@ func (l *baseDirLister) Close() error {
+ 
+ // QuotaCheckResult defines the result for a quota check
+ type QuotaCheckResult struct {
+-	HasSpace     bool
+-	AllowedSize  int64
+-	AllowedFiles int
+-	UsedSize     int64
+-	UsedFiles    int
+-	QuotaSize    int64
+-	QuotaFiles   int
++	HasSpace      bool
++	QuotaExceeded bool
++	AllowedSize   int64
++	AllowedFiles  int
++	UsedSize      int64
++	UsedFiles     int
++	QuotaSize     int64
++	QuotaFiles    int
+ }
+ 
+ // GetRemainingSize returns the remaining allowed size
+diff --git a/internal/webdavd/file.go b/internal/webdavd/file.go
+index d4a839b..4eeded6 100644
+--- a/internal/webdavd/file.go
++++ b/internal/webdavd/file.go
+@@ -18,6 +18,7 @@ import (
+ 	"context"
+ 	"encoding/xml"
+ 	"errors"
++	"fmt"
+ 	"io"
+ 	"mime"
+ 	"net/http"
+@@ -37,19 +38,30 @@ import (
+ )
+ 
+ var (
+-	errTransferAborted = errors.New("transfer aborted")
+-	lastModifiedProps  = []string{"Win32LastModifiedTime", "getlastmodified"}
++	errTransferAborted      = errors.New("transfer aborted")
++	errStorageQuotaExceeded = fmt.Errorf("storage quota exceeded: %w", common.ErrQuotaExceeded)
++	lastModifiedProps       = []string{"Win32LastModifiedTime", "getlastmodified"}
+ )
+ 
+ type webDavFile struct {
+ 	*common.BaseTransfer
+-	writer          io.WriteCloser
+-	reader          io.ReadCloser
+-	info            os.FileInfo
+-	startOffset     int64
+-	isFinished      bool
+-	readTried       atomic.Bool
+-	uploadFinalized atomic.Bool
++	writer            io.WriteCloser
++	reader            io.ReadCloser
++	info              os.FileInfo
++	startOffset       int64
++	isFinished        bool
++	readTried         atomic.Bool
++	uploadFinalized   atomic.Bool
++	storageQuotaLimit int64
++}
++
++func (f *webDavFile) setStorageQuotaLimit(quota vfs.QuotaCheckResult, credit, maxWriteSize int64) {
++	if quota.QuotaSize > 0 {
++		limit := quota.GetRemainingSize() + credit
++		if limit > 0 && limit == maxWriteSize {
++			f.storageQuotaLimit = limit
++		}
++	}
+ }
+ 
+ func newWebDavFile(baseTransfer *common.BaseTransfer, pipeWriter vfs.PipeWriter, pipeReader vfs.PipeReader) *webDavFile {
+@@ -276,10 +288,16 @@ func (f *webDavFile) Write(p []byte) (n int, err error) {
+ 
+ 	if err == nil {
+ 		err = f.CheckWrite()
++		if errors.Is(err, common.ErrQuotaExceeded) && f.storageQuotaLimit > 0 &&
++			f.BytesReceived.Load() > f.storageQuotaLimit {
++			err = errStorageQuotaExceeded
++		}
+ 	}
+ 	if err != nil {
+ 		f.TransferError(err)
+-		err = f.ConvertError(err)
++		if !errors.Is(err, errStorageQuotaExceeded) {
++			err = f.ConvertError(err)
++		}
+ 		return
+ 	}
+ 	f.HandleThrottle()
+@@ -416,6 +434,9 @@ func (f *webDavFile) Close() error {
+ 	if err == nil && f.GetType() == common.TransferUpload {
+ 		f.uploadFinalized.Store(true)
+ 	}
++	if errors.Is(err, errStorageQuotaExceeded) {
++		return err
++	}
+ 	return f.Connection.GetFsError(f.Fs, err)
+ }
+ 
+diff --git a/internal/webdavd/handler.go b/internal/webdavd/handler.go
+index c08d67a..7014790 100644
+--- a/internal/webdavd/handler.go
++++ b/internal/webdavd/handler.go
+@@ -226,6 +226,9 @@ func (c *Connection) putFile(fs vfs.Fs, fsPath, virtualPath string) (webdav.File
+ 
+ func (c *Connection) handleUploadToNewFile(fs vfs.Fs, resolvedPath, filePath, requestPath string) (webdav.File, error) {
+ 	diskQuota, transferQuota := c.HasSpace(true, false, requestPath)
++	if diskQuota.QuotaExceeded {
++		return nil, errStorageQuotaExceeded
++	}
+ 	if !diskQuota.HasSpace || !transferQuota.HasUploadSpace() {
+ 		c.Log(logger.LevelInfo, "denying file write due to quota limits")
+ 		return nil, common.ErrQuotaExceeded
+@@ -250,7 +253,9 @@ func (c *Connection) handleUploadToNewFile(fs vfs.Fs, resolvedPath, filePath, re
+ 	mtime := c.getModificationTime()
+ 	baseTransfer.SetTimes(resolvedPath, mtime, mtime)
+ 
+-	return newWebDavFile(baseTransfer, w, nil), nil
++	f := newWebDavFile(baseTransfer, w, nil)
++	f.setStorageQuotaLimit(diskQuota, 0, maxWriteSize)
++	return f, nil
+ }
+ 
+ func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePath string, fileSize int64,
+@@ -258,6 +263,9 @@ func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePat
+ ) (webdav.File, error) {
+ 	var err error
+ 	diskQuota, transferQuota := c.HasSpace(false, false, requestPath)
++	if diskQuota.QuotaExceeded {
++		return nil, errStorageQuotaExceeded
++	}
+ 	if !diskQuota.HasSpace || !transferQuota.HasUploadSpace() {
+ 		c.Log(logger.LevelInfo, "denying file write due to quota limits")
+ 		return nil, common.ErrQuotaExceeded
+@@ -307,5 +315,7 @@ func (c *Connection) handleUploadToExistingFile(fs vfs.Fs, resolvedPath, filePat
+ 	mtime := c.getModificationTime()
+ 	baseTransfer.SetTimes(resolvedPath, mtime, mtime)
+ 
+-	return newWebDavFile(baseTransfer, w, nil), nil
++	f := newWebDavFile(baseTransfer, w, nil)
++	f.setStorageQuotaLimit(diskQuota, fileSize, maxWriteSize)
++	return f, nil
+ }
+diff --git a/internal/webdavd/server.go b/internal/webdavd/server.go
+index 9613822..655356f 100644
+--- a/internal/webdavd/server.go
++++ b/internal/webdavd/server.go
+@@ -259,10 +259,11 @@ func (s *webDavServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 
+ 	handler := webdav.Handler{
+-		Prefix:     s.binding.Prefix,
+-		FileSystem: connection,
+-		LockSystem: lockSystem,
+-		Logger:     writeLog,
++		Prefix:                s.binding.Prefix,
++		FileSystem:            connection,
++		LockSystem:            lockSystem,
++		Logger:                writeLog,
++		IsInsufficientStorage: func(err error) bool { return errors.Is(err, errStorageQuotaExceeded) },
+ 	}
+ 	handler.ServeHTTP(w, r.WithContext(ctx))
+ }
+diff --git a/internal/webdavd/webdavd_test.go b/internal/webdavd/webdavd_test.go
+index ce44515..e4200c7 100644
+--- a/internal/webdavd/webdavd_test.go
++++ b/internal/webdavd/webdavd_test.go
+@@ -348,13 +348,15 @@ func TestMain(m *testing.M) {
+ 
+ 	httpdConf := config.GetHTTPDConfig()
+ 	httpdConf.Bindings[0].Port = 8078
++	httpdConf.Bindings[0].Address = "127.0.0.1"
+ 	httpdtest.SetBaseURL("http://127.0.0.1:8078")
+ 
+ 	// required to test sftpfs
+ 	sftpdConf := config.GetSFTPDConfig()
+ 	sftpdConf.Bindings = []sftpd.Binding{
+ 		{
+-			Port: 9022,
++			Port:    9022,
++			Address: "127.0.0.1",
+ 		},
+ 	}
+ 	hostKeyPath := filepath.Join(os.TempDir(), "id_ecdsa")
+@@ -365,10 +367,12 @@ func TestMain(m *testing.M) {
+ 	webDavConf.CARevocationLists = []string{caCRLPath}
+ 	webDavConf.Bindings = []webdavd.Binding{
+ 		{
+-			Port: webDavServerPort,
++			Port:    webDavServerPort,
++			Address: "127.0.0.1",
+ 		},
+ 		{
+ 			Port:               webDavTLSServerPort,
++			Address:            "127.0.0.1",
+ 			EnableHTTPS:        true,
+ 			CertificateFile:    certPath,
+ 			CertificateKeyFile: keyPath,
+@@ -2018,6 +2022,69 @@ func TestDeniedProtocols(t *testing.T) {
+ 	assert.NoError(t, err)
+ }
+ 
++func TestWebDAVStorageQuota507(t *testing.T) {
++	u := getTestUser()
++	u.QuotaFiles = 1
++	user, _, err := httpdtest.AddUser(u, http.StatusCreated)
++	if !assert.NoError(t, err) {
++		return
++	}
++	defer func() {
++		_, _ = httpdtest.RemoveUser(user, http.StatusOK)
++		_ = os.RemoveAll(user.GetHomeDir())
++	}()
++	request := func(method, name, body string) (int, string) {
++		req, reqErr := http.NewRequest(method, "http://"+webDavServerAddr+"/"+name, strings.NewReader(body))
++		if !assert.NoError(t, reqErr) {
++			return 0, ""
++		}
++		req.SetBasicAuth(user.Username, defaultPassword)
++		resp, reqErr := http.DefaultClient.Do(req)
++		if !assert.NoError(t, reqErr) {
++			return 0, ""
++		}
++		defer resp.Body.Close()
++		data, readErr := io.ReadAll(resp.Body)
++		assert.NoError(t, readErr)
++		return resp.StatusCode, string(data)
++	}
++	status, _ := request(http.MethodPut, "original", "original data")
++	assert.Equal(t, http.StatusCreated, status)
++	status, _ = request(http.MethodPut, "exhausted", "new")
++	assert.Equal(t, http.StatusInsufficientStorage, status)
++	status, _ = request(http.MethodGet, "exhausted", "")
++	assert.Equal(t, http.StatusNotFound, status)
++
++	user.QuotaFiles = 0
++	user.QuotaSize = int64(len("original data") + 1)
++	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
++	assert.NoError(t, err)
++	status, _ = request(http.MethodPut, "partial", strings.Repeat("x", 32768))
++	assert.Equal(t, http.StatusInsufficientStorage, status)
++	status, _ = request(http.MethodGet, "partial", "")
++	assert.Equal(t, http.StatusNotFound, status)
++	status, data := request(http.MethodGet, "original", "")
++	assert.Equal(t, http.StatusOK, status)
++	assert.Equal(t, "original data", data)
++
++	user.QuotaSize = 0
++	user.Filters.MaxUploadFileSize = 2
++	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
++	assert.NoError(t, err)
++	status, _ = request(http.MethodPut, "maxfile", "longer")
++	assert.Equal(t, http.StatusMethodNotAllowed, status)
++
++	user.Filters.MaxUploadFileSize = 0
++	user.UploadDataTransfer = 1
++	user, _, err = httpdtest.UpdateUser(user, http.StatusOK, "")
++	assert.NoError(t, err)
++	status, _ = request(http.MethodPut, "transferlimit", strings.Repeat("x", (1<<20)+1))
++	assert.Equal(t, http.StatusMethodNotAllowed, status)
++	status, data = request(http.MethodGet, "original", "")
++	assert.Equal(t, http.StatusOK, status)
++	assert.Equal(t, "original data", data)
++}
++
+ func TestQuotaLimits(t *testing.T) {
+ 	u := getTestUser()
+ 	u.QuotaFiles = 1

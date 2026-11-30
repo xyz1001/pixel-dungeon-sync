@@ -3,6 +3,8 @@ package pdsync.i18n;
 /** Existing Android UI and recoverable error copy, resolved at display time. */
 public final class AndroidMessages {
     private AndroidMessages() {}
+    public static final UiText MANUAL_UPLOAD_QUOTA_POSSIBLE = new UiText("android.ManualUpload.quotaPossible", "上传失败（HTTP 405）。云端存储空间可能不足，请检查账号配额；如配额充足，请联系服务维护者。", "Upload failed (HTTP 405). Cloud storage may be full. Check your account quota or contact the service operator.");
+    public static final UiText MANUAL_UPLOAD_STORAGE_FULL = new UiText("android.ManualUpload.storageFull", "云端存储空间不足（HTTP 507）。请释放空间或提高配额后重试。", "Not enough cloud storage (HTTP 507). Free up space or increase the quota, then try again.");
     public static final UiText SELECTED_APK_INSTALL_POLICY_01 = new UiText("android.SelectedApkInstallPolicy.01", "所选安装包记录已变化，请重新选择 APK 文件。", "The selected APK record has changed. Select the APK file again.");
     public static final UiText HELPER_ACTIVATION_POLICY_01 = new UiText("android.HelperActivationPolicy.01", "游戏内置存档桥激活入口的身份或进程不匹配，已停止启动。", "The embedded save bridge activation identity or process does not match. Launch stopped.");
     public static final UiText HELPER_ACTIVATION_POLICY_02 = new UiText("android.HelperActivationPolicy.02", "存档助手激活页面的身份或权限不匹配，已停止启动。", "The save helper activation identity or permissions do not match. Launch stopped.");

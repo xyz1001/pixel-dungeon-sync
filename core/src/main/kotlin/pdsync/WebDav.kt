@@ -8,7 +8,7 @@ import kotlinx.serialization.*
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class WebDavException(val statusCode: Int): IOException("WebDAV HTTP $statusCode")
+class WebDavException @JvmOverloads constructor(val statusCode: Int, val method: String? = null): IOException("WebDAV HTTP $statusCode")
 
 class WebDav(base: String, game: String, profile: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): Store {
  private val client = client.newBuilder().retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).callTimeout(30,TimeUnit.SECONDS).build()

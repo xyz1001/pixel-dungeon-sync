@@ -1,0 +1,124 @@
+diff --git a/quota_put_test.go b/quota_put_test.go
+new file mode 100644
+index 0000000..f709db8
+--- /dev/null
++++ b/quota_put_test.go
+@@ -0,0 +1,79 @@
++package webdav
++
++import (
++	"context"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"strings"
++	"testing"
++)
++
++type quotaTestFS struct {
++	FileSystem
++	openErr, writeErr, closeErr error
++}
++
++func (fs quotaTestFS) OpenFile(ctx context.Context, name string, flag int, perm os.FileMode) (File, error) {
++	if fs.openErr != nil {
++		return nil, fs.openErr
++	}
++	f, err := fs.FileSystem.OpenFile(ctx, name, flag, perm)
++	if err != nil {
++		return nil, err
++	}
++	return quotaTestFile{File: f, writeErr: fs.writeErr, closeErr: fs.closeErr}, nil
++}
++
++type quotaTestFile struct {
++	File
++	writeErr, closeErr error
++}
++
++func (f quotaTestFile) Write(p []byte) (int, error) {
++	if f.writeErr != nil {
++		return 0, f.writeErr
++	}
++	return f.File.Write(p)
++}
++
++func (f quotaTestFile) Close() error {
++	err := f.File.Close()
++	if f.closeErr != nil {
++		return f.closeErr
++	}
++	return err
++}
++
++func TestPutInsufficientStorage(t *testing.T) {
++	quota := errors.New("storage quota")
++	other := errors.New("other")
++	for _, tc := range []struct {
++		name               string
++		open, write, close error
++		optIn              bool
++		want               int
++	}{
++		{"open", quota, nil, nil, true, http.StatusInsufficientStorage},
++		{"write", nil, quota, nil, true, http.StatusInsufficientStorage},
++		{"close", nil, nil, quota, true, http.StatusInsufficientStorage},
++		{"nil callback", quota, nil, nil, false, http.StatusNotFound},
++		{"unrelated open", other, nil, nil, true, http.StatusNotFound},
++		{"unrelated write", nil, other, nil, true, http.StatusMethodNotAllowed},
++		{"copy precedence", nil, other, quota, true, http.StatusMethodNotAllowed},
++		{"quota copy precedence", nil, quota, other, true, http.StatusInsufficientStorage},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			h := Handler{FileSystem: quotaTestFS{FileSystem: NewMemFS(), openErr: tc.open, writeErr: tc.write, closeErr: tc.close}, LockSystem: NewMemLS()}
++			if tc.optIn {
++				h.IsInsufficientStorage = func(err error) bool { return errors.Is(err, quota) }
++			}
++			w := httptest.NewRecorder()
++			h.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/file", strings.NewReader("data")))
++			if w.Code != tc.want {
++				t.Fatalf("status = %d, want %d", w.Code, tc.want)
++			}
++		})
++	}
++}
+diff --git a/webdav.go b/webdav.go
+index 67e365f..578c7c3 100644
+--- a/webdav.go
++++ b/webdav.go
+@@ -43,6 +43,8 @@ type Handler struct {
+ 	// Logger is an optional error logger. If non-nil, it will be called
+ 	// for all HTTP requests.
+ 	Logger func(*http.Request, int, error)
++	// IsInsufficientStorage optionally identifies PUT errors caused by storage quota.
++	IsInsufficientStorage func(error) bool
+ }
+ 
+ func (h *Handler) stripPrefix(p string) (string, int, error) {
+@@ -391,6 +393,9 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) (status int,
+ 
+ 	f, err := h.FileSystem.OpenFile(ctx, reqPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0666)
+ 	if err != nil {
++		if h.IsInsufficientStorage != nil && h.IsInsufficientStorage(err) {
++			return http.StatusInsufficientStorage, err
++		}
+ 		if os.IsPermission(err) {
+ 			return http.StatusForbidden, err
+ 		}
+@@ -408,9 +413,15 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) (status int,
+ 	closeErr := f.Close()
+ 	// TODO(rost): Returning 405 Method Not Allowed might not be appropriate.
+ 	if copyErr != nil {
++		if h.IsInsufficientStorage != nil && h.IsInsufficientStorage(copyErr) {
++			return http.StatusInsufficientStorage, copyErr
++		}
+ 		return http.StatusMethodNotAllowed, copyErr
+ 	}
+ 	if closeErr != nil {
++		if h.IsInsufficientStorage != nil && h.IsInsufficientStorage(closeErr) {
++			return http.StatusInsufficientStorage, closeErr
++		}
+ 		return http.StatusMethodNotAllowed, closeErr
+ 	}
+ 	if fi, statErr := f.Stat(); statErr == nil {
