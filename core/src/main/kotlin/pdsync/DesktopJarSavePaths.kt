@@ -20,17 +20,18 @@ object DesktopJarSavePaths {
   }
  }
  fun bind(jar:String,context:SavePathContext=SavePathContext.current()):Binding {
-  val identity=identity(jar)
-  val location=DefaultProfileLocation(context,GameSavePaths {
-   require(identity(jar)==identity) { "Game JAR identity changed; select it again" }
-   resolve(identity,it).toString()
-  })
+   val identity=identity(jar)
+   val location=DefaultProfileLocation(context,GameSavePaths {
+    require(identity(jar)==identity) { "Game JAR identity changed; select it again" }
+    resolvePath(identity,it)
+   })
   return Binding(identity,location)
  }
- fun location(jar:String,context:SavePathContext=SavePathContext.current()):DefaultProfileLocation =
-  DefaultProfileLocation(context,GameSavePaths { resolve(jar,it).toString() })
+  fun location(jar:String,context:SavePathContext=SavePathContext.current()):DefaultProfileLocation =
+   DefaultProfileLocation(context,GameSavePaths { resolvePath(jar,it) })
 
- fun resolve(jar:String,context:SavePathContext):Path = resolve(identity(jar),context)
+  fun resolve(jar:String,context:SavePathContext):Path = Path.of(resolvePath(jar,context)).toAbsolutePath()
+  internal fun resolvePath(jar:String,context:SavePathContext):String = resolvePath(identity(jar),context)
  private fun identity(jar:String):Identity {
   require(jar.isNotBlank()) { "Select a game JAR to determine its save location" }
   val raw=Path.of(jar);require(raw.isAbsolute) { "Game JAR path must be absolute" }
@@ -48,7 +49,7 @@ object DesktopJarSavePaths {
   requireGamePackage(identity)
   return Identity(title,identity)
  }
- private fun resolve(identity:Identity,context:SavePathContext):Path {
+  private fun resolvePath(identity:Identity,context:SavePathContext):String {
   val title=identity.title
   val vendor=identity.packageName.split('.')[1]
   fun component(value:String):String {
@@ -56,14 +57,15 @@ object DesktopJarSavePaths {
    return value
   }
   component(title);component(vendor)
-  val original=Path.of(ShatteredDefaultSavePaths.resolve(context))
-  return if(context.osName.contains("Mac") && !context.osName.contains("FreeBSD")) {
-   original.parent.resolve(title)
-  } else if(context.osName.contains("Windows") && !context.osName.contains("FreeBSD")) {
-   original.parent.parent.resolve(".$vendor").resolve(title)
-  } else {
-   val slug=component(title.lowercase(Locale.ROOT).replace(" ","-"))
-   original.parent.parent.resolve(".$vendor").resolve(slug)
-  }.toAbsolutePath()
+   // Resolve the selected OS's lexical rules before invoking the host filesystem provider.
+   val parent=ShatteredDefaultSavePaths.resolve(context).substringBeforeLast('/')
+   return if(context.osName.contains("Mac") && !context.osName.contains("FreeBSD")) {
+    "$parent/$title"
+   } else if(context.osName.contains("Windows") && !context.osName.contains("FreeBSD")) {
+    "${parent.substringBeforeLast('/')}/.$vendor/$title"
+   } else {
+    val slug=component(title.lowercase(Locale.ROOT).replace(" ","-"))
+    "${parent.substringBeforeLast('/')}/.$vendor/$slug"
+   }
  }
 }

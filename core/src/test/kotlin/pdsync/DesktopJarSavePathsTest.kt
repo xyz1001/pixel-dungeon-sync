@@ -24,15 +24,15 @@ class DesktopJarSavePathsTest {
   val mod=jar("mod.jar","Transformation Pixel Dungeon","com.otherteam.game")
   // Foreign-platform rules require Unix-shaped inputs even on the Windows Path provider.
   val linux=SavePathContext("Linux","/fixture",mapOf("XDG_DATA_HOME" to "/fixture/data"))
-  assertEquals(Path.of("/fixture/data/.shatteredpixel/shattered-pixel-dungeon").toAbsolutePath(),DesktopJarSavePaths.resolve(original.toString(),linux))
-  assertEquals(Path.of("/fixture/data/.otherteam/transformation-pixel-dungeon").toAbsolutePath(),DesktopJarSavePaths.resolve(mod.toString(),linux))
+  assertEquals("/fixture/data/.shatteredpixel/shattered-pixel-dungeon",DesktopJarSavePaths.resolvePath(original.toString(),linux))
+  assertEquals("/fixture/data/.otherteam/transformation-pixel-dungeon",DesktopJarSavePaths.resolvePath(mod.toString(),linux))
   assertEquals("shattered",DesktopJarSavePaths.bind(original.toString(),linux).adapter.id)
   assertEquals(GameCloudIdentity.namespace("com.otherteam.game"),DesktopJarSavePaths.bind(mod.toString(),linux).adapter.id)
   assertNotEquals(DesktopJarSavePaths.bind(original.toString(),linux).adapter.id,DesktopJarSavePaths.bind(mod.toString(),linux).adapter.id)
   val mac=SavePathContext("Mac OS X","/fixture")
-  assertEquals(Path.of("/fixture/Library/Application Support/Transformation Pixel Dungeon").toAbsolutePath(),DesktopJarSavePaths.resolve(mod.toString(),mac))
+  assertEquals("/fixture/Library/Application Support/Transformation Pixel Dungeon",DesktopJarSavePaths.resolvePath(mod.toString(),mac))
   val windows=SavePathContext("Windows 10","C:/Users/Fixture")
-  assertEquals(Path.of("C:/Users/Fixture/AppData/Roaming/.otherteam/Transformation Pixel Dungeon").toAbsolutePath(),DesktopJarSavePaths.resolve(mod.toString(),windows))
+  assertEquals("C:/Users/Fixture/AppData/Roaming/.otherteam/Transformation Pixel Dungeon",DesktopJarSavePaths.resolvePath(mod.toString(),windows))
  }
  @Test fun missingAndUnsafeMetadataNeverFallBackToOriginalGame() {
   val linux=SavePathContext("Linux","/fixture")
