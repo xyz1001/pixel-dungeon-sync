@@ -97,6 +97,7 @@ public final class BridgeClient implements GameAccessBackend {
                     throw upgradeRequired(null);
                 if (reply.containsKey("archive"))
                     throw new Failure(BridgeDiagnostics.Stage.PROTOCOL_REPLY, "INVALID_PROTOCOL", AndroidMessages.BRIDGE_CLIENT_01.text(), null);
+                if (!wholeSaveTreeCompatible(reply)) throw upgradeRequired(null);
                 return AndroidMessages.BRIDGE_CLIENT_02.text();
             } finally { closeReply(reply); }
         } catch (Failure failure) {
@@ -112,6 +113,13 @@ public final class BridgeClient implements GameAccessBackend {
     static void requirePureAccessProtocol(Context context, InstalledBridgeBinding binding) throws Exception {
         if (binding == null) throw upgradeRequired(null);
         if ("1".equals(binding.accessProtocol)) return;
+        String current = bundledRuntimeHash(context);
+        try { InstalledBridgeProtocol.requireKnownRuntime(new File(binding.apkPaths.get(0)), current); }
+        catch (Exception unknown) { throw upgradeRequired(unknown); }
+        InstalledBridgeResolver.requireUnchanged(context, binding);
+    }
+
+    private static String bundledRuntimeHash(Context context) throws Exception {
         String current = bundledRuntimeHash;
         if (current == null) synchronized (BridgeClient.class) {
             current = bundledRuntimeHash;
@@ -119,7 +127,17 @@ public final class BridgeClient implements GameAccessBackend {
                 current = InstalledBridgeProtocol.boundedHash(stream); bundledRuntimeHash = current;
             }
         }
-        try { InstalledBridgeProtocol.requireKnownRuntime(new File(binding.apkPaths.get(0)), current); }
+        return current;
+    }
+
+    /** Attest the bundled runtime without starting a freshly installed game's provider. */
+    static void requireInstalledCurrentRuntime(Context context, InstalledBridgeBinding binding) throws Exception {
+        if (binding == null) throw upgradeRequired(null);
+        String current = bundledRuntimeHash(context);
+        try {
+            if (!current.equals(InstalledBridgeProtocol.requireKnownRuntime(new File(binding.apkPaths.get(0)), current)))
+                throw upgradeRequired(null);
+        }
         catch (Exception unknown) { throw upgradeRequired(unknown); }
         InstalledBridgeResolver.requireUnchanged(context, binding);
     }

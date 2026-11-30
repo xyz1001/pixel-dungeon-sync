@@ -73,6 +73,19 @@ class MainActivity extends android.app.Activity {
             owner.resolvedPackage = packageName;
             return owner.bridgeAvailable ? new InstalledBridgeBinding(packageName) : null;
         }
+        static void requireUnchanged(MainActivity owner, InstalledBridgeBinding binding) throws IOException {
+            if (owner.failTrust) throw new IOException("binding changed");
+        }
+    }
+    static final class BridgeClient {
+        static final class Failure extends RuntimeException {
+            final String code;
+            Failure(String code) { this.code = code; }
+        }
+        static void requireInstalledCurrentRuntime(MainActivity owner, InstalledBridgeBinding binding) {
+            if (owner.oldRuntime) throw new Failure("PURE_HANDSHAKE_REQUIRED");
+            if (owner.failAttestation) throw new Failure("PACKAGE_TRUST_FAILED");
+        }
     }
     final class GamePreparationService {
         enum InstallStrategy { FRESH_INSTALL, REQUIRES_UNINSTALL }
@@ -169,7 +182,7 @@ class MainActivity extends android.app.Activity {
     boolean failLaunch, systemReturnPending, activationReturnPending, readinessRefreshPending;
     boolean disabledSystemInstaller, failChooser, specialHelperInput;
     boolean sharedAppreciationOnly, gameFilePickerOpen, pauseAfterPrepare, failPrepare, allowInstalls = true;
-    boolean bridgeAvailable, bridgeHandshakeRequired, bridgeReady, failInspect, deferNextWork;
+    boolean bridgeAvailable, bridgeHandshakeRequired, bridgeReady, failInspect, deferNextWork, oldRuntime, failTrust, failAttestation;
     int installedInspections, bridgeAuthentications, activationChecks, readinessRefreshes;
     String inspectedPackage, resolvedPackage, boundPackage, processedPackage, bridgeAccessCode = "NOT_CHECKED";
     Runnable deferredWork;
@@ -339,6 +352,18 @@ class MainActivity extends android.app.Activity {
         a = installed(); a.bridgeAvailable = true; a.bridgeHandshakeRequired = true; click(a);
         require(a.bridgeAuthentications == 1 && a.prepares == 1 && a.chooserLaunches == 1,
                 "A bridge requiring a pure handshake follows the production preparation fallback");
+
+        a = installed(); a.bridgeAvailable = true; a.oldRuntime = true; click(a);
+        require(a.bridgeAuthentications == 0 && a.prepares == 1 && a.chooserLaunches == 1
+                        && "installed.game".equals(a.processedPackage),
+                "Old stopped runtime directly prepares the same installed package without IPC");
+        require(a.confirmation == null && !a.bridgeReady,
+                "Old runtime is neither reported ready nor shown an upgrade prompt");
+        for (int i = 0; i < 2; i++) {
+            a = installed(); a.bridgeAvailable = true; a.failTrust = i == 0; a.failAttestation = i == 1; click(a);
+            require(a.prepares == 0 && a.bridgeAuthentications == 0 && a.feedbackError,
+                    "Trust and non-compatibility errors do not trigger modification");
+        }
 
         a = installed(); a.pauseAfterPrepare = true; click(a);
         require(a.prepares == 1 && a.chooserLaunches == 0 && a.setupSession.installationAdvancePending,

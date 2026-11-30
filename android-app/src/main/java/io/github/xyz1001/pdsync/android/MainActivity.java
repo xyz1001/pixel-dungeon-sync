@@ -930,7 +930,8 @@ public final class MainActivity extends ComponentActivity implements SharedConne
         if (this.setupSession.modeChoice.pending() != null) return false;
         if (this.setupSession.flow.rootAuthorized()) return !restoreNeedsAttention();
         if (this.rootGame == null && this.installer.acceptedInstalledComponent(this.installedBridge))
-            return !this.installer.hasActiveRequest() && !restoreNeedsAttention();
+            return ("READY".equals(this.bridgeAccessCode) || "COMPATIBLE_NOT_CHECKED".equals(this.bridgeAccessCode))
+                    && !this.installer.hasActiveRequest() && !restoreNeedsAttention();
         return this.rootGame == null ? canRequestSaveAccess() : readyForSaves() && !restoreNeedsAttention();
     }
 
@@ -1326,9 +1327,21 @@ public final class MainActivity extends ComponentActivity implements SharedConne
             SyncRuntime.setInstalledBridge(this, this.installedBridge);
             if (this.page == SyncPage.DISCOVERY && this.installer.acceptedInstalledComponent(this.installedBridge)
                     && (this.connection == null || SyncRuntime.onboardingProgress(this, this.connection) != OnboardingProgress.COMPLETE)) {
-                // Step one confirms the package component only. Access/activation starts with HOME inspection.
+                // A new install may be stopped until activation. Prove its bundled runtime without IPC.
                 this.readinessState = InstallationReadiness.embedded(InstallationReadiness.PackageStatus.VERIFIED,
                         true, false, hasAnyRestoreJournal(), InstallationReadiness.AccessStatus.NOT_CHECKED);
+                try {
+                    BridgeClient.requireInstalledCurrentRuntime(this, this.installedBridge);
+                    this.bridgeAccessCode = "COMPATIBLE_NOT_CHECKED";
+                } catch (Exception error) {
+                    this.setupProbeFailure = error;
+                    this.bridgeAccessCode = BridgeDiagnostics.code(error);
+                    if (this.bridgeAccessCode == null) this.bridgeAccessCode = "PACKAGE_TRUST_FAILED";
+                    this.readinessState = this.readinessState.withAccessCode(this.bridgeAccessCode);
+                    DiagnosticLog.record(DiagnosticStage.READINESS, DiagnosticResult.FAILED,
+                            AndroidDiagnosticLogging.classify(error), AndroidDiagnosticLogging.failureDetails(error));
+                    captureDiagnostic(error);
+                }
                 this.selectedNamespace = SyncRuntime.currentNamespace(this);
             } else authenticateInstalledBridge(this.installedBridge);
             return;
@@ -1960,8 +1973,6 @@ public final class MainActivity extends ComponentActivity implements SharedConne
                 : this.feedbackError || this.installer.confirmationUnavailable() ? SharedGameAccessStatus.FAILED
                 : active ? SharedGameAccessStatus.WORKING : proven ? SharedGameAccessStatus.READY
                 : SharedGameAccessStatus.UNCHECKED;
-        // Discovery access modes have no bottom status notices. Internal outcomes and
-        // readiness still drive the cards, action locks and independently verified Next.
         return new SharedGameSelectionState(game, location, game == null ? "" : proven ? READY_52.text() : SELECTED_53.text(),
                 location == null ? "" : location, rows, Collections.emptyList(), this.resumed && this.page == SyncPage.DISCOVERY && !this.sharedAppreciationOnly,
                 this.busy || this.gameFilePickerOpen || (pending != null && !awaiting),
@@ -2381,6 +2392,14 @@ public final class MainActivity extends ComponentActivity implements SharedConne
             if (hasAnyRestoreJournal()) throw new IOException(HANDLE_THE_UNFINISHED_RESTORE_BEFORE_CHANGING_80.text());
             InstalledBridgeBinding binding = InstalledBridgeResolver.resolve(this, packageName);
             if (binding != null) {
+                InstalledBridgeResolver.requireUnchanged(this, binding);
+                try {
+                    BridgeClient.requireInstalledCurrentRuntime(this, binding);
+                } catch (BridgeClient.Failure failure) {
+                    if (!"PURE_HANDSHAKE_REQUIRED".equals(failure.code)) throw failure;
+                    this.bridgeAccessCode = failure.code;
+                    return binding;
+                }
                 SyncRuntime.setInstalledBridge(this, binding);
                 this.installedBridge = binding; this.rootGame = null;
                 authenticateInstalledBridge(binding);
