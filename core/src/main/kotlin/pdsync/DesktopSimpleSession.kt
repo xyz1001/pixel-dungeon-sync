@@ -199,6 +199,13 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
     nodes=nodes.filterNot {it.hashId==snapshotId}.map {if(it.parentId==snapshotId)it.copy(parentId=removed.parentId) else it}
     effectiveBaseline=effectiveBaseline?.let {if(it.effective==snapshotId)it.copy(effective=removed.parentId) else it}
   }
+   fun keepHistory(store:AppendOnlyWebDav,snapshotId:String):Unit = desktopLocked {
+    fixedRoot()
+    require(nodes.any {it.hashId==snapshotId}) {"Select a current history entry"}
+    val cloud=bind(store)
+    val kept=SimpleSaveProtocol.keep(cloud,snapshotId)
+    nodes=nodes.map {if(it.hashId==snapshotId) it.copy(name=kept.name,automaticBackup=false) else it}
+   }
  fun confirmRunIdentity(slot:String,files:Map<String,String>,sameRun:Boolean,stopped:()->Boolean):DirectorySnapshotMetadata = error("Run identity editing is not part of the current protocol")
  fun createSnapshot(stopped:()->Boolean):Nothing = error("Local archives are not part of the current protocol")
  fun archivePending():Nothing = error("There is no pending upload in the current protocol")

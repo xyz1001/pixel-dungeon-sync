@@ -28,6 +28,7 @@ class SharedHomeStateTest {
         override fun selectSnapshot(snapshotId: String) { calls += "select:$snapshotId" }
         override fun rename(snapshotId: String?) { calls += "rename:$snapshotId" }
         override fun deleteSnapshot(snapshotId: String) = operation("delete:$snapshotId")
+        override fun keepSnapshot(snapshotId: String) = operation("keep:$snapshotId")
         override fun changeHistoryPage(page: Int) { calls += "page:$page" }
         override fun refreshHistory() = operation("refresh")
         fun all() {
@@ -164,6 +165,43 @@ class SharedHomeStateTest {
         host.lockOnOperation = true
         repeat(2) { delete(target) }
         assertEquals(listOf("delete:snapshot-real"), host.calls)
+    }
+
+    @Test fun cloudKeepRechecksWriteCapabilityPageAndWhetherTheExactCloudSaveIsStillAutomatic() {
+        val automatic = cloud.copy(automaticBackup = true)
+        val enabled = ready().let {
+            it.copy(canDeleteSnapshot = true, history = it.history!!.copy(nodes = listOf(automatic)))
+        }
+        val history = enabled.history!!
+        val target = automatic.cloudSaveTarget(history.page)!!
+        val host = Host(enabled)
+        val keep = host.interactions::keepSnapshot
+        val changedNodes = listOf(
+            cloud, // This save has already been kept.
+            automatic.copy(snapshotId = "updated"), automatic.copy(id = "updated"),
+            automatic.copy(snapshotId = null), automatic.copy(snapshotId = ""),
+            automatic.copy(selectable = false), automatic.copy(column = 1),
+        )
+        for (blocked in listOf(
+            enabled.copy(canDeleteSnapshot = false), enabled.copy(pageActive = false),
+            enabled.copy(busy = true), enabled.copy(archiveLoading = true),
+            enabled.copy(history = null), enabled.copy(history = history.copy(page = 1)),
+            enabled.copy(history = history.copy(nodes = emptyList())),
+        ) + changedNodes.map { enabled.copy(history = history.copy(nodes = listOf(it))) }) {
+            host.state = blocked
+            keep(target)
+        }
+        // Even a malformed local marker with a real-looking snapshot ID is not a cloud target.
+        for (id in listOf("local-current", "local-baseline")) {
+            host.state = enabled.copy(history = history.copy(nodes = listOf(automatic.copy(id = id))))
+            keep(target.copy(nodeId = id))
+        }
+        assertTrue(host.calls.isEmpty())
+
+        host.state = enabled
+        host.lockOnOperation = true
+        repeat(2) { keep(target) }
+        assertEquals(listOf("keep:snapshot-real"), host.calls)
     }
 
     @Test fun refreshRechecksLatestCapabilityLoadingNavigationAndOperationLock() {

@@ -38,6 +38,7 @@ class SharedCloudSaveMenuRenderTest {
         selectable = true, cloudHead = true)
     private val baseline = cloud.copy(id = "local-baseline", name = "本机基线", column = 1, selectable = false)
     private val history = HistoryPresentation(listOf(cloud, baseline), emptyList(), 0, 1, 1, 1, false)
+    private val keep = SharedMessages.KEEP_CLOUD_SAVE_MENU.text()
     private val deleteMenu = SharedMessages.DELETE_CLOUD_SAVE_MENU.text()
     private val deleteTitle = SharedMessages.DELETE_CLOUD_SAVE_TITLE.text()
     private val delete = SharedMessages.DELETE_CLOUD_SAVE.text()
@@ -60,6 +61,10 @@ class SharedCloudSaveMenuRenderTest {
         }
         override fun rename(snapshotId: String?) { calls += "rename:$snapshotId" }
         override fun deleteSnapshot(snapshotId: String) { calls += "delete:$snapshotId" }
+        override fun keepSnapshot(snapshotId: String) {
+            calls += "keep:$snapshotId"
+            state = state.copy(busy = true)
+        }
     }
 
     @Test fun moreIsOptInAndConfirmationUsesTheExactCloudCardWithoutSelectingIt() {
@@ -75,6 +80,7 @@ class SharedCloudSaveMenuRenderTest {
             assertEquals(1, buttons(scene, rename).size, "the baseline keeps its own Rename")
             click(scene, button(scene, more).boundsInRoot.center)
             await(scene, "shared menu") { texts(scene).contains(deleteMenu) }
+            assertFalse(keep in texts(scene), "a manual save has no Keep entry")
             activate(button(scene, deleteMenu))
             await(scene, "delete confirmation") { texts(scene).contains(deleteTitle) }
             assertTrue(texts(scene).any { cloud.name in it && cloud.time in it })
@@ -105,6 +111,48 @@ class SharedCloudSaveMenuRenderTest {
             await(scene, "confirmed once") { deleteTitle !in texts(scene) }
             assertEquals(listOf("delete:snapshot"), host.calls)
             assertEquals(null, host.state.selectedSnapshotId)
+        } finally { scene.close() }
+    }
+
+    @Test fun keepIsImmediateForAnAutomaticCloudSaveAndReturnsFocusToMore() {
+        val automaticHistory = history.copy(nodes = listOf(
+            cloud.copy(automaticBackup = true), baseline.copy(automaticBackup = true),
+        ))
+        val host = Host(automaticHistory)
+        val scene = ImageComposeScene(800, 820, Density(1f)) { SharedHomeScreen(host.state, host) }
+        try {
+            draw(scene)
+            assertTrue(buttons(scene, more).isEmpty(), "Keep is not exposed without cloud write capability")
+            host.state = host.state.copy(canDeleteSnapshot = true)
+            draw(scene)
+            click(scene, button(scene, more).boundsInRoot.center) // The local baseline never gets a menu.
+            await(scene, "automatic save menu") { keep in texts(scene) }
+            val renameItem = buttons(scene, rename).last()
+            val keepItem = button(scene, keep)
+            val deleteItem = button(scene, deleteMenu)
+            assertTrue(renameItem.boundsInRoot.top < keepItem.boundsInRoot.top)
+            assertTrue(keepItem.boundsInRoot.top < deleteItem.boundsInRoot.top)
+            await(scene, "Rename receives initial focus") {
+                buttons(scene, rename).last().config.getOrNull(SemanticsProperties.Focused) == true
+            }
+            key(scene, KeyEvent.VK_DOWN)
+            await(scene, "Down arrow moves focus to Keep") {
+                button(scene, keep).config.getOrNull(SemanticsProperties.Focused) == true
+            }
+            val submit = assertNotNull(button(scene, keep).config.getOrNull(SemanticsActions.OnClick)?.action)
+            submit(); submit()
+            await(scene, "Keep closes the menu directly") { keep !in texts(scene) && deleteMenu !in texts(scene) }
+            assertFalse(deleteTitle in texts(scene))
+            assertEquals(listOf("keep:snapshot"), host.calls)
+            assertEquals(null, host.state.selectedSnapshotId)
+
+            host.state = host.state.copy(busy = false, history = history)
+            await(scene, "focus returns on the same card after the host write") {
+                button(scene, more).config.getOrNull(SemanticsProperties.Focused) == true
+            }
+            key(scene, KeyEvent.VK_F10, KeyEvent.SHIFT_DOWN_MASK)
+            await(scene, "kept save still has its regular menu") { deleteMenu in texts(scene) }
+            assertFalse(keep in texts(scene))
         } finally { scene.close() }
     }
 

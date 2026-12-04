@@ -29,6 +29,7 @@ private fun validateSaveIdentity(node:SaveNode) {
 
 @Serializable data class SaveDeletion(val target:String,val parent:String?)
 class SaveDeletionUnconfirmedException(cause:Throwable?=null):java.io.IOException("Save deletion could not be confirmed",cause)
+class SaveKeepUnconfirmedException(cause:Throwable?=null):java.io.IOException("Save keep could not be confirmed",cause)
 
 /** Retain only the published node and its already-known, acyclic ancestors. */
 internal fun knownAncestorChain(published:SaveNode,knownNodes:List<SaveNode>):List<SaveNode> {
@@ -157,6 +158,9 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
    for(ancestor in chain.asReversed()) {
     if(ancestor.hashId !in victims) continue
     checkCanceled()
+    // The candidate list is only a planning snapshot; another client may have kept it.
+    val fresh=SimpleSaveProtocol.View(store)
+    if(fresh.deletion(ancestor.hashId)!=null || fresh.rawNode(ancestor.hashId)?.automaticBackup!=true) break
     val parent=ancestor.parentId?.let { if(redirects.containsKey(it)) redirects[it] else it }
     val deletion=SaveDeletion(ancestor.hashId,parent)
     SimpleSaveProtocol.confirmDeletion(store,deletion)
@@ -221,6 +225,40 @@ object SimpleSaveProtocol {
  fun resolve(store:SimpleSaveStore,id:String?):String? = View(store).resolve(id)
  fun latest(store:SimpleSaveStore):String? = View(store).resolve(store.latest())
  fun node(store:SimpleSaveStore,id:String):SaveNode? = View(store).node(id)
+ fun keep(store:SimpleSaveStore,id:String):SaveNode {
+  require(validContentHashId(id))
+  val view=View(store)
+  require(view.deletion(id)==null) { "Save is deleted" }
+  var current=view.resolve(store.latest())
+  val seen=hashSetOf<String>()
+  var found=false
+  while(current!=null) {
+   require(seen.add(current) && seen.size<=MAX_COMMITS)
+   val node=requireNotNull(view.node(current)) { "Save metadata is missing" }
+   if(current==id) {found=true;break}
+   current=node.parentId
+  }
+  require(found) { "Save is not in the current history" }
+  val raw=requireNotNull(view.rawNode(id))
+  if(!raw.automaticBackup)return raw
+  var failure:java.io.IOException?=null
+  try {
+   store.rename(raw.copy(automaticBackup=false))
+  } catch(e:java.io.IOException) {
+   if(interrupted(e) || e is WebDavException && (e.statusCode in 400..499 || e.statusCode==507))throw e
+   failure=e
+  }
+  val observed=try {
+   val fresh=View(store)
+   if(fresh.deletion(id)!=null)null else fresh.rawNode(id)
+  } catch(e:Exception) {
+   if(e is InterruptedException || e is java.util.concurrent.CancellationException ||
+      e is java.io.IOException && interrupted(e))throw e
+   throw SaveKeepUnconfirmedException(failure ?: e)
+  }
+  if(observed==null || observed.automaticBackup)throw SaveKeepUnconfirmedException(failure)
+  return observed
+ }
  fun delete(store:SimpleSaveStore,id:String) {
   require(validContentHashId(id))
   val view=View(store)

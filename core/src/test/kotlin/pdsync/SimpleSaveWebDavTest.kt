@@ -51,6 +51,24 @@ class SimpleSaveWebDavTest {
     assertEquals("PUT",server.next().method);assertEquals(5,server.requestCount)
   }
  }
+  @Test fun keepWritesOnlyMetadataAndReadsItBack() {
+   MockWebServer().use {server->
+    server.start()
+    val node=SaveNode("a".repeat(64),null,"kept",automaticBackup=true)
+    val store=AppendOnlyWebDav(server.url("/").toString(),"game","profile","user","test").simpleStore()
+    server.enqueue(MockResponse().setResponseCode(404))
+    server.enqueue(MockResponse().setBody(node.hashId))
+    server.enqueue(MockResponse().setBody(SimpleSaveSync.encode(node).decodeToString()))
+    server.enqueue(MockResponse().setResponseCode(204))
+    server.enqueue(MockResponse().setResponseCode(404))
+    server.enqueue(MockResponse().setBody(SimpleSaveSync.encode(node.copy(automaticBackup=false)).decodeToString()))
+    assertEquals(node.copy(automaticBackup=false),SimpleSaveProtocol.keep(store,node.hashId))
+    val requests=List(6){server.next()}
+    assertEquals(listOf("GET","GET","GET","PUT","GET","GET"),requests.map {it.method})
+    assertEquals("/game/profile/saves/${node.hashId}.json",requests[3].path)
+    assertEquals(node.copy(automaticBackup=false),SimpleSaveSync.decode(requests[3].body.readByteArray()))
+   }
+  }
  @Test fun normalUploadUsesLatestGetAndThreePutsWithoutReadback() {
   MockWebServer().use {server->
     server.start();server.enqueue(MockResponse().setResponseCode(404))

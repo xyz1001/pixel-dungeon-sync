@@ -12,6 +12,7 @@ import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -44,12 +45,13 @@ import pdsync.i18n.CoreMessages
 import pdsync.i18n.SharedMessages
 import pdsync.presentation.HistoryNode
 
-internal enum class SharedCloudSaveAction { RENAME, DELETE }
+internal enum class SharedCloudSaveAction { RENAME, KEEP, DELETE }
 
 @Composable
 internal fun SharedCloudSaveMenu(
     node: HistoryNode,
     canOpen: Boolean,
+    showKeep: Boolean,
     openMenu: () -> Unit,
     open: Boolean,
     modalOpen: Boolean,
@@ -59,10 +61,15 @@ internal fun SharedCloudSaveMenu(
 ) {
     val name = sharedHistoryCardTitle(node).ifBlank { SharedMessages.CLOUD_SAVE.text() }
     val description = SharedMessages.SAVE_MORE_FOR.text(name)
-    var wasOpen by remember { mutableStateOf(false) }
+    var returnFocus by remember { mutableStateOf(false) }
     LaunchedEffect(open, modalOpen, canOpen) {
-        if (wasOpen && !open && !modalOpen && canOpen) focusRequester.requestFocus()
-        wasOpen = open || modalOpen
+        if (open || modalOpen) {
+            returnFocus = true
+        } else if (returnFocus && canOpen) {
+            // A host write can disable More until it finishes; return focus once it is usable.
+            focusRequester.requestFocus()
+            returnFocus = false
+        }
     }
     // This narrow box anchors the same popup to the More button for every input.
     Box {
@@ -78,29 +85,36 @@ internal fun SharedCloudSaveMenu(
             val focus = LocalFocusManager.current
             if (open) LaunchedEffect(Unit) { first.requestFocus() }
             for (action in SharedCloudSaveAction.entries) {
-                val destructive = action == SharedCloudSaveAction.DELETE
-                DropdownMenuItem(
-                    onClick = { onAction(action) },
-                    enabled = open,
-                    modifier = (if (action == SharedCloudSaveAction.RENAME) Modifier.focusRequester(first) else Modifier)
-                        .onPreviewKeyEvent { event ->
-                            when (event.key) {
-                                Key.Escape -> { if (event.type == KeyEventType.KeyUp) onDismiss(); true }
-                                Key.DirectionDown, Key.DirectionUp -> {
-                                    if (event.type == KeyEventType.KeyDown) {
-                                        val direction = if (event.key == Key.DirectionDown) FocusDirection.Next else FocusDirection.Previous
-                                        focus.moveFocus(direction)
+                if (action == SharedCloudSaveAction.KEEP && !showKeep) continue
+                key(action) {
+                    val destructive = action == SharedCloudSaveAction.DELETE
+                    DropdownMenuItem(
+                        onClick = { onAction(action) },
+                        enabled = open,
+                        modifier = (if (action == SharedCloudSaveAction.RENAME) Modifier.focusRequester(first) else Modifier)
+                            .onPreviewKeyEvent { event ->
+                                when (event.key) {
+                                    Key.Escape -> { if (event.type == KeyEventType.KeyUp) onDismiss(); true }
+                                    Key.DirectionDown, Key.DirectionUp -> {
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            val direction = if (event.key == Key.DirectionDown) FocusDirection.Next else FocusDirection.Previous
+                                            focus.moveFocus(direction)
+                                        }
+                                        true
                                     }
-                                    true
+                                    else -> false
                                 }
-                                else -> false
-                            }
-                        },
-                ) {
-                    Text(
-                        if (destructive) SharedMessages.DELETE_CLOUD_SAVE_MENU.text() else SharedMessages.RENAME.text(),
-                        color = if (destructive) MaterialTheme.colors.error else MaterialTheme.colors.onSurface,
-                    )
+                            },
+                    ) {
+                        Text(
+                            when (action) {
+                                SharedCloudSaveAction.RENAME -> SharedMessages.RENAME.text()
+                                SharedCloudSaveAction.KEEP -> SharedMessages.KEEP_CLOUD_SAVE_MENU.text()
+                                SharedCloudSaveAction.DELETE -> SharedMessages.DELETE_CLOUD_SAVE_MENU.text()
+                            },
+                            color = if (destructive) MaterialTheme.colors.error else MaterialTheme.colors.onSurface,
+                        )
+                    }
                 }
             }
         }

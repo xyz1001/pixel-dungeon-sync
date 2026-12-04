@@ -31,6 +31,7 @@ data class SharedHomeState @JvmOverloads constructor(
     val canAppreciate: Boolean = false,
     /** A current home history read is available; this never grants save-write permission. */
     val canRefreshHistory: Boolean = false,
+    /** The host supports cloud-save changes and currently has permission to make them. */
     val canDeleteSnapshot: Boolean = false,
 )
 
@@ -59,6 +60,7 @@ interface SharedHomeActions {
     /** Null identifies the real current local directory, as in SharedHistorySection. */
     fun rename(snapshotId: String?)
     fun deleteSnapshot(snapshotId: String) {}
+    fun keepSnapshot(snapshotId: String) {}
     fun changeHistoryPage(page: Int)
     fun refreshHistory() {}
 }
@@ -118,6 +120,13 @@ internal class SharedHomeInteractions(
         val current = state()
         if (current.canDeleteSnapshot && current.canInteract && current.history?.cloudSave(target) != null) {
             actions().deleteSnapshot(target.snapshotId)
+        }
+    }
+
+    fun keepSnapshot(target: SharedCloudSaveTarget) {
+        val current = state()
+        if (current.canDeleteSnapshot && current.canInteract && current.history?.cloudSave(target)?.automaticBackup == true) {
+            actions().keepSnapshot(target.snapshotId)
         }
     }
 

@@ -1104,11 +1104,58 @@ internal fun runSyncApplication(
        Page.HOME -> SharedHomeScreen(homeState(), object : SharedHomeActions {
         override fun settings() { if (homeState().canInteract) navigate(Page.SETTINGS) }
         override fun appreciate() = openHomeAppreciation()
-        override fun refreshHistory() {
-         if (!homeState().refreshHistoryEnabled) return
-         readRemote(refreshLocal = true)
-        }
-        override fun deleteSnapshot(snapshotId: String) {
+         override fun refreshHistory() {
+          if (!homeState().refreshHistoryEnabled) return
+          readRemote(refreshLocal = true)
+         }
+         override fun keepSnapshot(snapshotId: String) {
+          val manager = session ?: return
+          val observed = graphHistory ?: return
+          val ownerConfig = config ?: return
+          if (!homeState().canDeleteSnapshot || !homeState().canInteract ||
+           observed.simple?.nodes?.none { it.hashId == snapshotId && it.automaticBackup } != false) return
+          val generation = pageGeneration
+          val secret = password
+          fun current() = !appClosed && page == Page.HOME && pageGeneration == generation &&
+           session === manager && config == ownerConfig && password == secret
+          busy = true
+          status = pdsync.i18n.CoreMessages.KEEPING_CLOUD_SAVE.text()
+          scope.launch {
+           var committed = false
+           try {
+            withContext(Dispatchers.IO) {
+             check(current() && graphHistory === observed)
+             manager.keepHistory(syncAccess.store(manager.config, manager.adapter.id, secret), snapshotId)
+            }
+            committed = true
+            if (!current()) return@launch
+            val refreshed = withContext(Dispatchers.IO) {
+             val remote = manager.readHomeHistory(syncAccess.store(manager.config, manager.adapter.id, secret), fullHistory = true)
+             Triple(manager.history(), manager.syncHistory(remote), manager.retryablePendingSourceAvailable())
+            }
+            if (!current()) return@launch
+            check(refreshed.second.simple?.nodes?.any { it.hashId == snapshotId && !it.automaticBackup } == true)
+            history = refreshed.first; graphHistory = refreshed.second
+            remoteTips = setOfNotNull(refreshed.second.simple?.latest)
+            remoteInspectionReady = true; localHistoryVerified = true
+            pendingUploadSourceAvailable = refreshed.third
+           reconcileHomeSelection()
+            status = pdsync.i18n.CoreMessages.CLOUD_SAVE_KEPT.text()
+           } catch (e: CancellationException) { throw e }
+           catch (e: Exception) {
+            if (current()) {
+             if (committed || e is SaveKeepUnconfirmedException) {
+              graphHistory = null; history = emptyList(); remoteInspectionReady = false
+             }
+             status = if (committed) pdsync.i18n.CoreMessages.CLOUD_SAVE_KEEP_REFRESH_FAILED.text()
+             else if (e is SaveKeepUnconfirmedException) pdsync.i18n.CoreMessages.CLOUD_SAVE_KEEP_UNCONFIRMED.text()
+             else pdsync.i18n.CoreMessages.CLOUD_SAVE_KEEP_FAILED.text()
+             authenticationFailed(e)
+            }
+           } finally { busy = false }
+          }
+         }
+         override fun deleteSnapshot(snapshotId: String) {
          val manager = session ?: return
          val observed = graphHistory ?: return
          val ownerConfig = config ?: return

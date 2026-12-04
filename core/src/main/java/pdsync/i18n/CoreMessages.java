@@ -3,6 +3,11 @@ package pdsync.i18n;
 /** Paired core presentation and diagnostic resources. */
 public final class CoreMessages {
  private CoreMessages() {}
+ public static final UiText KEEPING_CLOUD_SAVE = new UiText("core.keeping.cloud.save", "正在保留云端存档…", "Keeping cloud save…");
+ public static final UiText CLOUD_SAVE_KEPT = new UiText("core.cloud.save.kept", "已保留云端存档。", "Cloud save kept.");
+ public static final UiText CLOUD_SAVE_KEEP_FAILED = new UiText("core.cloud.save.keep.failed", "保留失败，请重试。", "Could not keep the cloud save. Try again.");
+ public static final UiText CLOUD_SAVE_KEEP_UNCONFIRMED = new UiText("core.cloud.save.keep.unconfirmed", "无法确认保留结果，请刷新历史。", "Could not confirm that the save was kept. Refresh history.");
+ public static final UiText CLOUD_SAVE_KEEP_REFRESH_FAILED = new UiText("core.cloud.save.keep.refresh.failed", "无法确认保留后的历史，请刷新。", "Could not verify the updated history. Refresh history.");
  public static final UiText SETTINGS_WAS_CLOSED_PLEASE_REOPEN_IT = new UiText("core.settings.was.closed.please.reopen.it", "设置窗口已关闭，请重新打开", "Settings was closed. Please reopen it.");
  public static final UiText TESTING_THE_CONNECTION_PLEASE_WAIT = new UiText("core.testing.the.connection.please.wait", "正在测试连接，请稍候", "Testing the connection. Please wait.");
  public static final UiText CONNECTION_CANCELED = new UiText("core.connection.canceled", "连接已取消", "Connection canceled");

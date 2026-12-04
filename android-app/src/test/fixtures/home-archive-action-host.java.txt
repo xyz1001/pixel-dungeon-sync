@@ -16,7 +16,7 @@ public final class MainActivity {
     interface Task { Object run() throws Exception; }
     interface SharedHomeActions {
         void appreciate(); void settings(); void refreshHistory(); void upload(); void restore(); void launch();
-        void selectSnapshot(String id); void rename(String id); void changeHistoryPage(int page); void deleteSnapshot(String id);
+        void selectSnapshot(String id); void rename(String id); void changeHistoryPage(int page); void deleteSnapshot(String id); void keepSnapshot(String id);
     }
     static final class AndroidSyncFacade {
         static final class Inspection {
@@ -102,6 +102,8 @@ public final class MainActivity {
     }
     boolean canDeleteHomeSnapshot() { return false; }
     void deleteHomeSnapshot(String id) { throw new AssertionError("unexpected delete"); }
+    boolean isAutomaticHomeSnapshot(String id) { return false; }
+    void keepHomeSnapshot(String id) { throw new AssertionError("unexpected keep"); }
     static final class AndroidHomeDialogComposition {
         static Object confirmationView(MainActivity a, SharedConfirmationState state, SyncHistory history,
                 int historyPage, Object identity, String status, SharedHomeStatusKind statusKind, String explicit, Object backdrop,

@@ -180,7 +180,8 @@ private fun SharedHomeContent(state: SharedHomeState, actions: SharedHomeActions
             interactions::selectSnapshot, interactions::rename, interactions::changeHistoryPage,
             modifier = observed("history"), naming = naming, loading = state.archiveLoading,
             onRefresh = interactions::refreshHistory, refreshEnabled = state.refreshHistoryEnabled,
-            cloudActions = if (state.canDeleteSnapshot) interactions::deleteSnapshot else null)
+            cloudActions = if (state.canDeleteSnapshot) interactions::deleteSnapshot else null,
+            onKeepSnapshot = if (state.canDeleteSnapshot) interactions::keepSnapshot else null)
     }
 }
 

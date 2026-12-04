@@ -31,11 +31,13 @@ class SharedLocalizationTest {
         val raw = "已同步 / My save 100%"
         withLocale(Locale.SIMPLIFIED_CHINESE) {
             assertEquals("设置", SharedMessages.SETTINGS.text())
+            assertEquals("保留", SharedMessages.KEEP_CLOUD_SAVE_MENU.text())
             assertEquals("所选存档：$raw", SharedMessages.SELECTED_SAVE.text(raw))
             assertEquals("下一步", SharedSavePathState("/saves", false, null).primaryLabel)
         }
         withLocale(Locale.ENGLISH) {
             assertEquals("Settings", SharedMessages.SETTINGS.text())
+            assertEquals("Keep", SharedMessages.KEEP_CLOUD_SAVE_MENU.text())
             assertEquals("Selected save: $raw", SharedMessages.SELECTED_SAVE.text(raw))
             assertEquals("Next", SharedSavePathState("/saves", false, null).primaryLabel)
             assertEquals("Page 2 of 7", SharedMessages.PAGE_NUMBER.text(2, 7))

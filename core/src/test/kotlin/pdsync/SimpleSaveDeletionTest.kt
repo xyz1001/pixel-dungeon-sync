@@ -85,6 +85,56 @@ class SimpleSaveDeletionTest {
   assertFailsWith<java.io.InterruptedIOException> {SimpleSaveProtocol.delete(interrupted,a)}
   assertEquals(1,interrupted.reads)
  }
+  @Test fun keepReadbackDistinguishesLostResponseUnknownRejectionAndTombstone() {
+   val id="a".repeat(64)
+   class FaultStore:SimpleSaveStore {
+    var record=SaveNode(id,null,"original",automaticBackup=true)
+    var tombstone:SaveDeletion?=null
+    var writes=0
+    var commit=true
+    var failure:java.io.IOException?=null
+    var failRead=false
+    var malformed=false
+    var deleteOnWrite=false
+    override fun latest()=id
+    override fun node(hashId:String):SaveNode? {
+     if(failRead && writes>0)throw java.io.IOException("read")
+     if(malformed && writes>0)throw IllegalArgumentException("malformed metadata")
+     return record
+    }
+    override fun deletion(id:String)=tombstone
+    override fun rename(node:SaveNode) {
+     writes++
+     if(commit)record=node
+     if(deleteOnWrite)tombstone=SaveDeletion(id,null)
+     failure?.let {throw it}
+    }
+    override fun createObject(hashId:String,bytes:ByteArray)=true
+    override fun createNode(node:SaveNode)=true
+    override fun setLatest(hashId:String) {}
+    override fun objectBytes(hashId:String)=byteArrayOf()
+   }
+   val lost=FaultStore().apply {failure=java.net.SocketTimeoutException()}
+   assertFalse(SimpleSaveProtocol.keep(lost,id).automaticBackup)
+   assertEquals(1,lost.writes)
+   val unknown=FaultStore().apply {commit=false;failure=java.net.SocketTimeoutException()}
+   assertFailsWith<SaveKeepUnconfirmedException> {SimpleSaveProtocol.keep(unknown,id)}
+   assertEquals(1,unknown.writes)
+   val unreadable=FaultStore().apply {failRead=true}
+   assertFailsWith<SaveKeepUnconfirmedException> {SimpleSaveProtocol.keep(unreadable,id)}
+   val malformed=FaultStore().apply {malformed=true}
+   assertFailsWith<SaveKeepUnconfirmedException> {SimpleSaveProtocol.keep(malformed,id)}
+   val raced=FaultStore().apply {deleteOnWrite=true;failure=java.net.SocketTimeoutException()}
+   assertFailsWith<SaveKeepUnconfirmedException> {SimpleSaveProtocol.keep(raced,id)}
+   assertEquals(1,raced.writes);assertEquals(SaveDeletion(id,null),raced.tombstone)
+   val denied=FaultStore().apply {failure=WebDavException(403,"PUT");commit=false}
+   assertFailsWith<WebDavException> {SimpleSaveProtocol.keep(denied,id)}
+   val cancelled=FaultStore().apply {failure=java.io.InterruptedIOException();commit=false}
+   assertFailsWith<java.io.InterruptedIOException> {SimpleSaveProtocol.keep(cancelled,id)}
+   val deleted=FaultStore().apply {tombstone=SaveDeletion(id,null)}
+   assertFailsWith<IllegalArgumentException> {SimpleSaveProtocol.keep(deleted,id)}
+   assertEquals(0,deleted.writes);assertTrue(deleted.record.automaticBackup)
+  }
  @Test fun knownHistoryReusesMetadataButChecksDeletions() {
   val a="a".repeat(64);val b="b".repeat(64)
   val store=Store()

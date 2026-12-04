@@ -16,8 +16,9 @@ class SimpleSaveRetentionTest {
   val deletions=mutableMapOf<String,SaveDeletion>()
   val events=mutableListOf<String>()
   var failLatest=false
+  var onNode:((String)->Unit)?=null
   override fun latest()=tip
-  override fun node(hashId:String)=nodes[hashId]
+  override fun node(hashId:String):SaveNode? {onNode?.invoke(hashId);return nodes[hashId]}
   override fun deletion(id:String)=deletions[id]
   override fun markDeleted(deletion:SaveDeletion) {
    events+="tombstone:${deletion.target}"
@@ -36,6 +37,7 @@ class SimpleSaveRetentionTest {
    tip=hashId
   }
   override fun objectBytes(hashId:String)=objects.getValue(hashId)
+  override fun rename(node:SaveNode) {nodes[node.hashId]=node}
 
   fun seed(vararg automatic:Boolean):List<SaveNode> {
    var parent:String?=null
@@ -125,5 +127,29 @@ class SimpleSaveRetentionTest {
   assertTrue(store.deletions.isEmpty())
   assertTrue(initial.all {it.hashId in store.objects})
   assertEquals(initial.last().hashId,store.tip)
+ }
+ @Test fun keptMetadataAndPointersRemainAndBothRetentionModesSkipIt() {
+  for(auto in listOf(false,true)) {
+   val store=Store();val seeded=store.seed(false,true,true,true)
+   val kept=seeded[1];val sync=sync(store)
+   val zip=store.objectBytes(kept.hashId).clone();val tip=store.tip;val baseline=sync.baseline()
+   SimpleSaveProtocol.keep(store,kept.hashId)
+   assertEquals(kept.copy(automaticBackup=false),store.nodes[kept.hashId])
+   assertContentEquals(zip,store.objectBytes(kept.hashId))
+   assertEquals(tip,store.tip);assertEquals(baseline,sync.baseline())
+   SimpleSaveProtocol.keep(store,kept.hashId)
+   sync.publish(5,auto)
+   assertNull(store.deletions[kept.hashId]);assertContentEquals(zip,store.objectBytes(kept.hashId))
+  }
+ }
+ @Test fun freshVictimFlagStopsRemainingCleanup() {
+  val store=Store();val seeded=store.seed(false,true,true,true)
+  val victim=seeded[1]
+  var reads=0
+  store.onNode={id->if(id==victim.hashId && ++reads==2)store.nodes[id]=store.nodes.getValue(id).copy(automaticBackup=false)}
+  val result=sync(store).publish(5)
+  assertEquals(result.node.hashId,store.tip)
+  assertNull(store.deletions[victim.hashId])
+  assertTrue(seeded.all {it.hashId in store.objects})
  }
 }

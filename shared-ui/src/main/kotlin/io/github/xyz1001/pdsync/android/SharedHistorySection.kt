@@ -90,6 +90,7 @@ fun SharedHistorySection(
     onRefresh: (() -> Unit)? = null,
     refreshEnabled: Boolean = false,
     cloudActions: ((SharedCloudSaveTarget) -> Unit)? = null,
+    onKeepSnapshot: ((SharedCloudSaveTarget) -> Unit)? = null,
 ) {
     val observer = LocalSharedHistoryLayoutObserver.current
     var requestedRenameNodeId by remember { mutableStateOf<String?>(null) }
@@ -149,7 +150,7 @@ fun SharedHistorySection(
                 SharedHistoryCanvas(presentation, selectedSnapshotId, busy, onSelect, { node ->
                     requestedRenameNodeId = node.id
                     onRename(node.snapshotId)
-                }, canvasWidth, naming, editingNode, cloudActions)
+                }, canvasWidth, naming, editingNode, cloudActions, onKeepSnapshot)
             }
         }
         if (presentation.nodes.isEmpty()) Text(SharedMessages.NO_HISTORY.text(), color = SharedUiColors.muted, fontSize = 13.sp)
@@ -185,6 +186,7 @@ private fun SharedHistoryCanvas(
     naming: SharedHistoryNaming?,
     editingNodeId: String?,
     cloudActions: ((SharedCloudSaveTarget) -> Unit)?,
+    onKeepSnapshot: ((SharedCloudSaveTarget) -> Unit)?,
 ) {
     val observer = LocalSharedHistoryLayoutObserver.current
     val geometry = remember(presentation) { HistoryGeometryHolder() }
@@ -243,6 +245,7 @@ private fun SharedHistoryCanvas(
                     } else if (cloud != null && openMenu != null) {
                         val nodePanel = active?.takeIf { it.target == cloud }
                         SharedCloudSaveMenu(node, canOpen = !busy && editingNodeId == null,
+                            showKeep = node.automaticBackup && onKeepSnapshot != null,
                             openMenu = openMenu, open = nodePanel?.confirming == false,
                             modalOpen = nodePanel?.confirming == true, focusRequester = renameFocus,
                             onDismiss = { if (panel === nodePanel) panel = null },
@@ -251,6 +254,10 @@ private fun SharedHistoryCanvas(
                                     SharedCloudSaveAction.RENAME -> {
                                         panel = null
                                         onRename(node)
+                                    }
+                                    SharedCloudSaveAction.KEEP -> if (node.automaticBackup && onKeepSnapshot != null) {
+                                        panel = null
+                                        onKeepSnapshot(nodePanel.target)
                                     }
                                     SharedCloudSaveAction.DELETE -> panel = nodePanel.copy(confirming = true)
                                 }

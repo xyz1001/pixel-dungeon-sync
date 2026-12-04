@@ -180,6 +180,7 @@ public final class SharedMessages {
     public static final UiText RENAME = new UiText("shared.rename", "重命名", "Rename");
     public static final UiText SAVE_MORE = new UiText("shared.save_more", "更多", "More");
     public static final UiText SAVE_MORE_FOR = new UiText("shared.save_more_for", "%1$s的更多操作", "More actions for %1$s");
+    public static final UiText KEEP_CLOUD_SAVE_MENU = new UiText("shared.keep_cloud_save_menu", "保留", "Keep");
     public static final UiText DELETE_CLOUD_SAVE_MENU = new UiText("shared.delete_cloud_save_menu", "删除", "Delete");
     public static final UiText DELETE_CLOUD_SAVE_TITLE = new UiText("shared.delete_cloud_save_title", "删除这份云端存档？", "Delete this cloud save?");
     public static final UiText DELETE_CLOUD_SAVE = new UiText("shared.delete_cloud_save", "删除云端存档", "Delete cloud save");

@@ -456,6 +456,13 @@ class AndroidSyncFacade internal constructor(
    verifiedTarget();beforeRequest.check()
    SimpleSaveProtocol.delete(simpleStore,snapshotId)
   }
+  fun keepHistory(inspection:Inspection,snapshotId:String):Unit=locked {
+   require(simpleEnabled);requireNoRecovery();require(inspection.owner===owner)
+   require(inspection.simpleObservation?.nodes?.any {it.hashId==snapshotId}==true)
+   verifiedTarget();beforeRequest.check()
+   SimpleSaveProtocol.keep(simpleStore,snapshotId)
+   Unit
+  }
 
  // Scoped to this synchronous locked upload. Root RPC still validates package/user/path.
  private val uploadTarget=ThreadLocal<AndroidGameTarget>()

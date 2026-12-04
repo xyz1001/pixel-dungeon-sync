@@ -1684,6 +1684,10 @@ public final class MainActivity extends ComponentActivity implements SharedConne
                     @Override public void refreshHistory() {
                         if (isCurrentHomeAction(owner)) refreshHomeHistory();
                     }
+                    @Override public void keepSnapshot(String snapshotId) {
+                        if (isCurrentHomeAction(owner) && canDeleteHomeSnapshot() && isAutomaticHomeSnapshot(snapshotId))
+                            keepHomeSnapshot(snapshotId);
+                    }
                     @Override public void deleteSnapshot(String snapshotId) {
                         if (isCurrentHomeAction(owner) && canDeleteHomeSnapshot() && hasHomeSnapshot(snapshotId))
                             deleteHomeSnapshot(snapshotId);
@@ -1827,12 +1831,66 @@ public final class MainActivity extends ComponentActivity implements SharedConne
                 && !this.archiveReads.loading() && !isHomeArchiveLoading();
     }
 
-    private static final class DeleteHomeOutcome {
+    private static final class HomeSnapshotMutationOutcome {
         boolean committed;
         Exception failure;
         AndroidSyncFacade.Inspection inspection;
         SyncHistory history;
         long generation;
+    }
+
+    private boolean isAutomaticHomeSnapshot(String snapshotId) {
+        if (snapshotId == null || this.history == null || this.history.getSimple() == null) return false;
+        for (pdsync.SaveNode node : this.history.getSimple().getNodes())
+            if (snapshotId.equals(node.getHashId()) && node.getAutomaticBackup()) return true;
+        return false;
+    }
+
+    private void keepHomeSnapshot(final String snapshotId) {
+        final OperationReceiptContext context = captureOperationReceiptContext();
+        if (context == null || !canDeleteHomeSnapshot() || !isAutomaticHomeSnapshot(snapshotId)) return;
+        final AndroidSyncFacade.Inspection observed = this.inspection;
+        work(DiagnosticAction.OTHER, pdsync.i18n.CoreMessages.KEEPING_CLOUD_SAVE.text(), () -> {
+            HomeSnapshotMutationOutcome result = new HomeSnapshotMutationOutcome();
+            try {
+                if (!isForegroundHome() || !currentOperationReceipt(context) || this.inspection != observed) throw new StaleArchiveReadException();
+                AndroidSyncFacade owner = sync();
+                if (owner != context.facade || !currentOperationReceipt(context) || this.inspection != observed) throw new StaleArchiveReadException();
+                owner.keepHistory(observed, snapshotId);
+                result.committed = true;
+                if (!currentOperationReceipt(context)) throw new StaleArchiveReadException();
+                result.inspection = owner.inspectHomeHistory();
+                result.generation = owner.observationGeneration();
+                result.history = owner.historyPresentation(result.inspection);
+                boolean verified = false;
+                if (result.history.getSimple() != null)
+                    for (pdsync.SaveNode node : result.history.getSimple().getNodes())
+                        if (snapshotId.equals(node.getHashId()) && !node.getAutomaticBackup()) verified = true;
+                if (!verified) throw new IllegalStateException("Keep not verified by refreshed history");
+            } catch (Exception failure) { result.failure = failure; }
+            return result;
+        }, result -> {
+            if (!currentOperationReceipt(context)) return;
+            if (result.failure != null || result.history == null
+                    || context.facade.observationGeneration() != result.generation) {
+                boolean unconfirmed = result.failure instanceof pdsync.SaveKeepUnconfirmedException;
+                if (result.committed || unconfirmed) {
+                    this.cloudVerified = false; this.inspection = null; this.history = null; this.homeObservationOwner = null;
+                }
+                this.feedbackError = true;
+                this.notice = result.committed ? pdsync.i18n.CoreMessages.CLOUD_SAVE_KEEP_REFRESH_FAILED.text()
+                        : unconfirmed ? pdsync.i18n.CoreMessages.CLOUD_SAVE_KEEP_UNCONFIRMED.text()
+                        : pdsync.i18n.CoreMessages.CLOUD_SAVE_KEEP_FAILED.text();
+                return;
+            }
+            this.inspection = result.inspection; this.history = result.history;
+            this.cloudVerified = true; this.homeObservationOwner = currentHomeContext(0);
+            if (this.explicitHomeSelection == null || !hasHomeSnapshot(this.selected)) {
+                this.selected = this.history.getDefaultSnapshot(); this.explicitHomeSelection = null;
+            }
+            this.feedbackError = false;
+            this.notice = pdsync.i18n.CoreMessages.CLOUD_SAVE_KEPT.text();
+        });
     }
 
     private void deleteHomeSnapshot(final String snapshotId) {
@@ -1843,7 +1901,7 @@ public final class MainActivity extends ComponentActivity implements SharedConne
         final boolean deletedExplicitSelection = snapshotId.equals(this.selected)
                 && snapshotId.equals(this.explicitHomeSelection);
         work(DiagnosticAction.OTHER, pdsync.i18n.SharedMessages.DELETING_CLOUD_SAVE.text(), () -> {
-            DeleteHomeOutcome result = new DeleteHomeOutcome();
+            HomeSnapshotMutationOutcome result = new HomeSnapshotMutationOutcome();
             try {
                 if (!isForegroundHome() || !currentOperationReceipt(context) || this.inspection != observed) throw new StaleArchiveReadException();
                 AndroidSyncFacade owner = sync();
