@@ -99,18 +99,18 @@ flowchart LR
 
 ### 3.2 同步协议与算法 (`SimpleSaveSync`)
 
-最新同步协议采用 **Simple Content-Hash** 模型（[`SimpleSaveSync.kt`](../core/src/main/kotlin/pdsync/SimpleSaveSync.kt)、[`SimpleSaveStore`](../core/src/main/kotlin/pdsync/SimpleSaveSync.kt#L24-L33)、[`DesktopSimpleSession`](../core/src/main/kotlin/pdsync/DesktopSimpleSession.kt)）：
+最新同步协议采用 **Simple Content-Hash** 模型（[`SimpleSaveSync.kt`](../core/src/main/kotlin/pdsync/SimpleSaveSync.kt)、[`DesktopSimpleSession`](../core/src/main/kotlin/pdsync/DesktopSimpleSession.kt)）：
 
 - **远端存储结构**：
   - `<packageName>/saves/<hashId>.zip`：不可变内容寻址存档 ZIP 对象。
-  - `<packageName>/saves/<hashId>.json`：对应的 `SaveNode` JSON 元数据。
+  - `<packageName>/saves/<hashId>.json`：对应的 `SaveNode` JSON 元数据。自动备份创建新节点时记录 `automaticBackup: true`，仅用于历史界面；缺少该字段时不显示标记。复用已有节点时不更改其备份来源。
   - `<packageName>/latest`：纯文本可变指针，记录当前远端最新的 `hashId`。
 - **并发控制与冲突判定**：
   - 对象与节点均通过 `If-None-Match: *` 创建；若远端已存在相同 `hashId`（`412 Precondition Failed`），直接复用原有内容与节点（保留原始 `parentId`，防止成环）。
   - 上传前比对本地 `baseline` 与远端 `latest`：
     - 若 `id == latest`，无需重复上传，直接对齐本地 `baseline` 后返回 `SaveUploadResult.Complete(node, uploaded = false)`。
     - 若 `parent != latest` 且 `latest != null` 且未显式确认覆盖（`confirmedLatest != latest`），返回 `SaveUploadResult.Conflict(localHash, latest)`。
-  - **有序写入**：按 `createObject(id, zip)` → `createNode(node)` → `setLatest(id)` 顺序提交，全部成功后更新本地 `baseline`。
+   - **有序写入**：按 `createObject(id, zip)` → `createNode(node)` → `setLatest(id)` 顺序提交，全部成功后更新本地 `baseline`。
 
 ### 3.3 本地一致性、锁与安全保护算法
 - **目录锁与原子写入 (`SafePaths`)**：按存档根目录哈希在 `locks/<hash>.lock` 下获取 `FileChannel.tryLock()`；写文件一律采用临时文件 + `FileChannel.force(true)` + `ATOMIC_MOVE`。

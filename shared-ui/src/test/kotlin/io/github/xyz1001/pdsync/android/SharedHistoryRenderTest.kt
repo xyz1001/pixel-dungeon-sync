@@ -32,6 +32,7 @@ import pdsync.SaveSummary
 import pdsync.SaveVersions
 import pdsync.SnapshotMetadata
 import pdsync.SyncHistory
+import pdsync.i18n.SharedMessages
 import pdsync.presentation.HistoryEdge
 import pdsync.presentation.HistoryPresentation
 import kotlin.test.Test
@@ -50,12 +51,14 @@ class SharedHistoryRenderTest {
             preparedAt = "2026-11-10T08:09:10Z")
         val state = SyncHistory(CommitGraph(emptyMap(), emptyMap()), hashes.last(), emptyMap(), "", null,
             emptyMap(), simple = pdsync.SimpleHistory(hashes.mapIndexed { i, hash ->
-                pdsync.SaveNode(hash, null, names[i], operation = if (i == 2) operation else null)
-            }, hashes.first(), "f".repeat(64), localModifiedAt = "2026-11-11T10:11:12Z",
-                localDevice = DeviceIdentity("abcdef12-1234-1234-1234-123456789abc", "本机手机")))
+                 pdsync.SaveNode(hash, null, names[i],
+                     operation = if (i == 2) operation else null, automaticBackup = i == 2)
+             }, hashes.first(), "f".repeat(64), localModifiedAt = "2026-11-11T10:11:12Z",
+                 localDevice = DeviceIdentity("abcdef12-1234-1234-1234-123456789abc", "本机手机")))
         val view = HistoryPresentation.from(state, 0)
         val cloud = view.nodes.filter { it.column == 0 }
-        assertEquals(listOf("d04de0", "存档 8d8ebb（8e3ac1）", "$longName（4894b7）"),
+        assertEquals(listOf("d04de0", "存档 8d8ebb（8e3ac1）",
+            "$longName（4894b7） (${SharedMessages.AUTO_BACKUP.text()})"),
             cloud.map(::sharedHistoryCardTitle))
         assertEquals("ffffff", sharedHistoryCardTitle(view.nodes.single { it.id == "local-current" }))
         assertEquals("$longName（4894b7）", sharedHistoryCardTitle(view.nodes.single { it.id == "local-baseline" }))
@@ -88,7 +91,7 @@ class SharedHistoryRenderTest {
                 assertTrue(change.tip.y < change.start.y)
                 assertTrue(layout.cards.values.all { it.left >= 0 && it.right <= layout.width })
                 assertTrue(layout.cards.getValue(hashes.last()).height > layout.cards.getValue(hashes.first()).height,
-                    "long names wrap; an empty name adds no placeholder row")
+                    "long names and the automatic backup marker wrap; an empty name adds no placeholder row")
                 assertTrue(layout.cards.values.all { card -> layout.renameActions.values.none { it.overlaps(card) } })
                 assertEquals(hashes, view.nodes.filter { it.column == 0 }.map { it.contentId })
             } finally { scene.close() }

@@ -18,7 +18,8 @@ data class HistoryNode(
  val detail: String, val status: String, val column: Int, val row: Int,
  val dirty: Boolean = false, val selectable: Boolean = false, val cloudHead: Boolean = false,
  /** Display-only content digest, never a commit/snapshot handle or operation target. */
- val contentId: String? = null
+ val contentId: String? = null,
+ val automaticBackup: Boolean = false
 )
 
 /** sameContent is a display-only content match, never an operation or ancestry edge. */
@@ -170,7 +171,7 @@ data class HistoryPresentation(
      node.operation?.device?.let { pdsync.i18n.SharedMessages.DEVICE_NAME.text(it.label) }.orEmpty(),
      if(node.hashId==simple.latest)CoreMessages.CURRENT_CLOUD_BRANCH.text() else CoreMessages.CLOUD_HISTORY.text(),
      0,row+cloudRowOffset,
-     selectable=true,cloudHead=node.hashId==simple.latest,contentId=node.hashId)
+      selectable=true,cloudHead=node.hashId==simple.latest,contentId=node.hashId,automaticBackup=node.automaticBackup)
     }.toMutableList()
     if(showBaseline) {
      val node=requireNotNull(baseline)

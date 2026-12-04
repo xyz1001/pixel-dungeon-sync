@@ -33,6 +33,7 @@ class DesktopWholeTreeTest {
   Files.writeString(root.resolve(".pdsync-meta.json"),"old metadata")
   val published=assertIs<AppendPushResult.Success>(assertIs<HomePushResult.Published>(session.pushFromHome(null,transport()){true}).result)
   assertTrue(store.nodes.getValue(published.commit.id).fullTree)
+  assertFalse(store.nodes.getValue(published.commit.id).automaticBackup)
   session.readHomeHistory(transport(),true)
   Files.writeString(root.resolve("extra"),"remove")
   var calls=0
@@ -44,6 +45,10 @@ class DesktopWholeTreeTest {
   assertEquals("old metadata",Files.readString(root.resolve(".pdsync-meta.json")))
   assertEquals("original",Files.readString(root.resolve("unknown.bin")))
   assertIs<AutomaticPushResult.Published>(session.automaticPush(transport()){true})
+  assertFalse(store.nodes.getValue(published.commit.id).automaticBackup)
+  Files.writeString(root.resolve("unknown.bin"),"changed")
+  assertIs<AutomaticPushResult.Published>(session.automaticPush(transport()){true})
+  assertTrue(store.nodes.getValue(store.tip!!).automaticBackup)
  }
  @Test fun legacyCannotRestore() {
   val root=Files.createDirectory(temp.resolve("fixed"))

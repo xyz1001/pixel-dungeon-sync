@@ -13,7 +13,7 @@ import java.util.zip.*
 import kotlin.io.path.*
 
 @Serializable data class Manifest(val schema: Int = 1, val game: String, val profile: String, val version: String, val id: String, val parent: String?, val sha256: String, val files: Map<String,String>, val saveVersions: SaveVersions? = null, val metadata: SnapshotMetadata? = null, val directoryMetadata: DirectorySnapshotMetadata? = null, val gameSource: GameSaveSource? = null, val gamePackage: String? = null)
-val json = Json { prettyPrint = true; ignoreUnknownKeys = false }
+val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 fun hash(bytes: ByteArray):String {
  val digest=MessageDigest.getInstance("SHA-256").digest(bytes)
  val digits="0123456789abcdef";val encoded=CharArray(digest.size*2)

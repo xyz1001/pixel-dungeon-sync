@@ -549,16 +549,26 @@ class AppendRepositoryTest {
   }
  }
 
- @Test fun malformedJsonUnknownFieldsInvalidUtf8AndOversizedMetadataStayPending() {
-  val source = snapshot(); val valid = commit(source); val bytes = encoded(valid)
+ @Test fun malformedJsonInvalidUtf8AndOversizedMetadataStayPending() {
+  val valid = commit(snapshot())
   val cases = listOf("{broken".encodeToByteArray(), "[]".encodeToByteArray(), "null".encodeToByteArray(),
-   byteArrayOf(0xc3.toByte(), 0x28), ByteArray(MAX_MANIFEST_BYTES + 1) { ' '.code.toByte() },
-   (bytes.decodeToString().dropLast(1) + ",\"unexpected\":true}").encodeToByteArray())
+   byteArrayOf(0xc3.toByte(), 0x28), ByteArray(MAX_MANIFEST_BYTES + 1) { ' '.code.toByte() })
   cases.forEach { malformed ->
    val remote = Memory(); remote.commits[valid.id] = malformed
    val graph = repository().discover(remote); assertPending(graph, valid.id); assertTrue(graph.commits.isEmpty())
    assertTrue(remote.events.none { it.operation == "readObject" })
   }
+ }
+
+ @Test fun unknownJsonFieldsDoNotPreventVerificationOfValidMetadata() {
+  val source = snapshot(); val valid = commit(source)
+  val extended = encoded(valid).decodeToString().dropLast(1) + ",\"unexpected\":true}"
+  val remote = Memory()
+  remote.commits[valid.id] = extended.encodeToByteArray()
+  remote.objects[valid.snapshot.id] = source.zip.copyOf()
+  val graph = repository().discover(remote)
+  assertEquals(valid, graph.commits[valid.id])
+  assertEquals(setOf(valid.id), graph.tips)
  }
 
  @Test fun duplicateOuterNestedAndEscapedEquivalentMetadataKeysStayPending() {

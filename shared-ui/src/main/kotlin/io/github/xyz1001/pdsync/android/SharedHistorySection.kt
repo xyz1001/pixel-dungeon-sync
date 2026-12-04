@@ -261,11 +261,34 @@ private fun SharedHistoryCanvas(
     }
 }
 
-/** A short content reference is a suffix, never a generated save name. */
+/** The content reference and backup marker are display-only, never part of the save name. */
 internal fun sharedHistoryCardTitle(node: HistoryNode): String {
     val name = node.name.takeIf { it.isNotBlank() }.orEmpty()
-    val contentId = node.contentId?.take(6)?.takeIf { it.isNotEmpty() } ?: return name
-    return if (name.isNotEmpty()) "$name（$contentId）" else contentId
+    val contentId = node.contentId?.take(6)?.takeIf { it.isNotEmpty() }
+    val title = when {
+        contentId == null -> name
+        name.isNotEmpty() -> "$name（$contentId）"
+        else -> contentId
+    }
+    return node.withAutomaticBackupSuffix(title)
+}
+
+internal fun sharedHistoryCardDescription(node: HistoryNode): String {
+    val roleAndStatus = when (node.id) {
+        "local-current" -> SharedMessages.LOCAL_CURRENT_STATUS.text(node.status)
+        "local-baseline" -> SharedMessages.LOCAL_BASELINE_STATUS.text(node.status)
+        else -> node.status
+    }
+    val nameAndReference = listOfNotNull(node.name.takeIf { it.isNotBlank() },
+        node.contentId?.let { SharedMessages.FULL_CONTENT_ID.text(it) }).joinToString(" · ")
+    val description = node.withAutomaticBackupSuffix(nameAndReference)
+    return listOfNotNull(description.takeIf { it.isNotEmpty() }, roleAndStatus).joinToString(" · ")
+}
+
+private fun HistoryNode.withAutomaticBackupSuffix(title: String): String {
+    if (!automaticBackup) return title
+    val marker = "(${SharedMessages.AUTO_BACKUP.text()})"
+    return if (title.isEmpty()) marker else "$title $marker"
 }
 
 @Composable
@@ -300,13 +323,7 @@ private fun SharedHistoryCard(node: HistoryNode, selected: Boolean, busy: Boolea
     Column(modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val title = sharedHistoryCardTitle(node)
         if (title.isNotBlank()) Text(title, Modifier.fillMaxWidth().semantics {
-            val roleAndStatus = when (node.id) {
-                "local-current" -> SharedMessages.LOCAL_CURRENT_STATUS.text(node.status)
-                "local-baseline" -> SharedMessages.LOCAL_BASELINE_STATUS.text(node.status)
-                else -> node.status
-            }
-            contentDescription = listOfNotNull(node.name.takeIf { it.isNotBlank() },
-                node.contentId?.let { SharedMessages.FULL_CONTENT_ID.text(it) }, roleAndStatus).joinToString(" · ")
+            contentDescription = sharedHistoryCardDescription(node)
         }, color = SharedUiColors.text, fontSize = 14.sp, lineHeight = 19.6.sp, fontWeight = FontWeight.Bold)
         // Lane headers and card styling supply routine roles; keep actual unsynced progress visible.
         if (node.dirty) Text(node.status,

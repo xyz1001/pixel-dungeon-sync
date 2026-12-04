@@ -9,7 +9,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 
 /** Full-tree nodes use a distinct digest domain; an absent flag identifies a legacy archive. */
-@Serializable data class SaveNode(val hashId:String,val parentId:String?,val name:String,val operation:CommitOperationMetadata?=null,val fullTree:Boolean=false)
+@Serializable data class SaveNode(val hashId:String,val parentId:String?,val name:String,val operation:CommitOperationMetadata?=null,val fullTree:Boolean=false,
+ val automaticBackup:Boolean=false)
 
 /** Retain only the published node and its already-known, acyclic ancestors. */
 internal fun knownAncestorChain(published:SaveNode,knownNodes:List<SaveNode>):List<SaveNode> {
@@ -47,7 +48,7 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
   Files.readAllBytes(baselineFile).decodeToString().also {require(validContentHashId(it))} else null
 
  fun upload(checkAccess:()->Unit,capture:()->SaveUpload,confirmedLatest:String?=null,
-            checkCanceled:()->Unit={}):SaveUploadResult {
+             checkCanceled:()->Unit={},automaticBackup:Boolean=false):SaveUploadResult {
   checkAccess();checkCanceled()
   val snapshot=capture()
    val id=if(snapshot.fullTree) WholeSaveTree.contentId(snapshot.files) else contentSha256(snapshot.files)
@@ -62,10 +63,10 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
   if(parent!=latest && latest!=null && confirmedLatest!=latest)
    return SaveUploadResult.Conflict(id,latest)
   checkCanceled()
-   val proposed=SaveNode(id,if(snapshot.fullTree && parent==null && confirmedLatest==latest) latest else parent,snapshot.name,operation()?.validated(),snapshot.fullTree)
+    val proposed=SaveNode(id,if(snapshot.fullTree && parent==null && confirmedLatest==latest) latest else parent,snapshot.name,operation()?.validated(),snapshot.fullTree,automaticBackup)
   store.createObject(id,snapshot.zip)
   checkCanceled()
-  val node=if(store.createNode(proposed))proposed else
+   val node=if(store.createNode(proposed))proposed else
    requireNotNull(store.node(id)) {"Existing save metadata is missing"}
   // Reusing an older content node preserves its original parent, preventing a cycle.
    require(node.hashId==id && node.fullTree==snapshot.fullTree)

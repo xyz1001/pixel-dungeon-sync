@@ -1,6 +1,6 @@
 # 快照来源、设备与时间元数据
 
-新客户端在原 `Manifest.schema=1` 归档结构中添加可选 `metadata`，在 `AppendCommit.schema=2` 中添加可选 `operation`。两个扩展均明确写入自身 `version=1`，未知扩展版本、字段、超限内容及无效时间/设备身份会被拒绝。协议 DAG、文件哈希、ZIP 内容和随机对象 ID 的职责保持不变。
+新客户端在原 `Manifest.schema=1` 归档结构中添加可选 `metadata`，在 `AppendCommit.schema=2` 中添加可选 `operation`。两个扩展均明确写入自身 `version=1`。解析时忽略未知 JSON 字段，但仍拒绝未知扩展版本、超限内容及无效时间/设备身份。协议 DAG、文件哈希、ZIP 内容和随机对象 ID 的职责保持不变。
 
 ## 来源与操作分别记录
 

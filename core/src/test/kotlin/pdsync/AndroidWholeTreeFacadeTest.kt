@@ -50,13 +50,17 @@ class AndroidWholeTreeFacadeTest {
   val original=WholeSaveTree.hashes(bridge.entries)
   val first=facade.upload(facade.inspect())
   val id=assertNotNull(first.snapshotId)
-  assertTrue(store.nodes.getValue(id).fullTree)
+   assertTrue(store.nodes.getValue(id).fullTree)
+   assertFalse(store.nodes.getValue(id).automaticBackup)
   assertEquals(WholeSaveTree.contentId(original),id)
   bridge.entries=linkedMapOf("other" to byteArrayOf(9))
   val view=facade.inspectHomeHistory()
   facade.restoreSelected(view,id,true)
   assertEquals(original,WholeSaveTree.hashes(bridge.entries))
   assertEquals(1,bridge.restores)
+  bridge.entries["custom"]=byteArrayOf(8)
+  assertEquals("UPLOADED",facade.autoUpload().status)
+  assertTrue(store.nodes.getValue(store.tip!!).automaticBackup)
  }
  @Test fun legacyHistoryCannotBeDestructivelyRestored() {
   val bridge=Bridge();val store=Store();val facade=facade(bridge,store)

@@ -214,7 +214,7 @@ class AndroidSyncFacade internal constructor(
     val latest=simpleStore.latest();return simpleInspection(files,latest,latest?.let {listOf(requireNotNull(simpleStore.node(it)))} ?: emptyList())
   }finally{if(own)uploadTarget.remove()}
  }
- private fun uploadSimple(inspection:Inspection?,confirmed:String?=null):OperationResult {
+  private fun uploadSimple(inspection:Inspection?,confirmed:String?=null,automaticBackup:Boolean=false):OperationResult {
   requireNoRecovery();if(inspection!=null)require(inspection.owner===owner)
   val own=uploadTarget.get()==null;if(own)uploadTarget.set(verifiedTarget())
   try {
@@ -226,7 +226,7 @@ class AndroidSyncFacade internal constructor(
      files=payload.files
        val name=simpleCurrentName.takeIf {simpleCurrentNameHash==WholeSaveTree.contentId(files)}.orEmpty()
     payload.copy(name=name)
-   },confirmed,{if(Thread.currentThread().isInterrupted)throw InterruptedException()})
+    },confirmed,{if(Thread.currentThread().isInterrupted)throw InterruptedException()},automaticBackup)
    return when(result) {
     is SaveUploadResult.Conflict -> {
      val node=requireNotNull(simpleStore.node(result.latest));val view=simpleInspection(files,result.latest,listOf(node),summary)
@@ -289,7 +289,7 @@ class AndroidSyncFacade internal constructor(
    if(simpleEnabled) {
     val view=inspectSimple()
     if(view.kind=="BOTH_EMPTY") return@locked AutoUploadResult("UNCHANGED",CoreMessages.ANDROID_NO_CHANGED_LOCAL_SNAPSHOT_NEEDS_UPLOADING.text(),null,false)
-    val result=uploadSimple(null);return@locked AutoUploadResult(if(result.isConflict)"SKIPPED_CONFLICT" else "UPLOADED",result.message,result.snapshotId,result.isConflict)
+    val result=uploadSimple(null,automaticBackup=true);return@locked AutoUploadResult(if(result.isConflict)"SKIPPED_CONFLICT" else "UPLOADED",result.message,result.snapshotId,result.isConflict)
    }
   if(session.hasOverwritePending())return@locked autoBlocked("SKIPPED_PENDING",SyncBlockReason.PENDING_UPLOAD,true)
   try {

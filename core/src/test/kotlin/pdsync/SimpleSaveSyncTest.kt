@@ -25,6 +25,15 @@ class SimpleSaveSyncTest {
   override fun rename(node:SaveNode) {nodes[node.hashId]=node}
  }
  private fun snapshot(n:Int)=SaveUpload(mapOf("game1/game.dat" to hash("turn$n".encodeToByteArray())),byteArrayOf(n.toByte()),"武僧")
+ @Test fun unknownFieldsAreIgnoredButKnownFieldsRemainValidated() {
+  val id="b".repeat(64)
+  val payload="""{"hashId":"$id","parentId":null,"name":"Known","automaticBackup":true,"future":"extra","operation":{"version":1,"preparedAt":"2026-01-01T00:00:00Z","futureOperation":42,"device":{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","label":"Device","futureDevice":true}}}"""
+  val node=SimpleSaveSync.decode(payload.encodeToByteArray())
+  assertEquals(id,node.hashId);assertEquals("Known",node.name);assertTrue(node.automaticBackup)
+  assertEquals("Device",node.operation!!.device.label)
+  assertFails {SimpleSaveSync.decode(payload.replace("2026-01-01T00:00:00Z","invalid").encodeToByteArray())}
+  assertFails {SimpleSaveSync.decode(payload.replace(id,"bad-hash").encodeToByteArray())}
+ }
  @Test fun exactlyThreeFieldsAndStableIdentity() {
   val s=snapshot(1);val id=contentSha256(s.files);val node=SaveNode(id,null,s.name)
   assertEquals(setOf("hashId","parentId","name"),json.parseToJsonElement(SimpleSaveSync.encode(node).decodeToString()).jsonObject.keys)
@@ -53,8 +62,9 @@ class SimpleSaveSyncTest {
   assertEquals(original.operation,SimpleSaveSync.decode(SimpleSaveSync.encode(renamed)).operation)
   later.upload({},{snapshot(2)})
   assertEquals(renamed,(later.upload({},{snapshot(1)}) as SaveUploadResult.Complete).node)
-  val legacy=SimpleSaveSync.decode("""{"hashId":"${original.hashId}","parentId":null,"name":"old"}""".encodeToByteArray())
-  assertNull(legacy.operation)
+   val legacy=SimpleSaveSync.decode("""{"hashId":"${original.hashId}","parentId":null,"name":"old"}""".encodeToByteArray())
+   assertNull(legacy.operation)
+   assertFalse(legacy.automaticBackup)
   assertFails {SimpleSaveSync.decode(SimpleSaveSync.encode(original.copy(operation=original.operation!!.copy(preparedAt="invalid"))))}
  }
  @Test fun appendOrdersWritesAndSavesOnlyBaseline() {
@@ -84,6 +94,13 @@ class SimpleSaveSyncTest {
   sync.upload({},{snapshot(2)})
   val reused=sync.upload({},{snapshot(1)}) as SaveUploadResult.Complete
   assertEquals(first.node,reused.node);assertNull(reused.node.parentId);assertEquals(2,store.nodes.size)
+ }
+ @Test fun automaticReuseDoesNotRelabelManualNode() {
+  val store=Store();val sync=SimpleSaveSync(store,root.resolve("baseline"))
+  val manual=(sync.upload({},{snapshot(1)}) as SaveUploadResult.Complete).node
+  sync.upload({},{snapshot(2)})
+  val reused=(sync.upload({},{snapshot(1)},automaticBackup=true) as SaveUploadResult.Complete).node
+  assertEquals(manual,reused);assertFalse(reused.automaticBackup)
  }
  @Test fun eachWriteFailureNeverAdvancesBaselineOrClaimsSuccess() {
   for(stage in listOf("object PUT","metadata PUT","latest PUT")) {

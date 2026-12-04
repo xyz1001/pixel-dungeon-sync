@@ -7,6 +7,7 @@ import kotlin.test.assertTrue
 import pdsync.i18n.SharedMessages
 import pdsync.i18n.UiLocale
 import pdsync.i18n.UiText
+import pdsync.presentation.HistoryNode
 
 class SharedLocalizationTest {
     private fun withLocale(locale: Locale, block: () -> Unit) {
@@ -40,6 +41,32 @@ class SharedLocalizationTest {
             assertEquals("Page 2 of 7", SharedMessages.PAGE_NUMBER.text(2, 7))
         }
         withLocale(Locale.FRENCH) { assertEquals("Settings", SharedMessages.SETTINGS.text()) }
+    }
+
+    @Test fun historyMarksOnlyAutomaticBackupsAfterTheirNameAndContentReference() {
+        val name = "存档 / My save 100%"
+        val digest = "1234567890"
+        val unknown = HistoryNode("cloud", "snapshot-id", name, "", "", "Status", 0, 0, contentId = digest)
+        val automatic = unknown.copy(automaticBackup = true)
+        val unnamed = automatic.copy(name = " ")
+        val manual = unnamed.copy(automaticBackup = false)
+
+        for ((locale, marker) in listOf(
+            Locale.SIMPLIFIED_CHINESE to "(自动备份)",
+            Locale.ENGLISH to "(Automatic backup)",
+        )) withLocale(locale) {
+            assertEquals("$name（123456） $marker", sharedHistoryCardTitle(automatic))
+            assertEquals("123456 $marker", sharedHistoryCardTitle(unnamed))
+            assertEquals("$name（123456）", sharedHistoryCardTitle(unknown))
+            assertEquals("123456", sharedHistoryCardTitle(manual))
+            assertEquals("$name $marker", sharedHistoryCardTitle(automatic.copy(contentId = null)))
+
+            val fullReference = SharedMessages.FULL_CONTENT_ID.text(digest)
+            assertEquals("$name · $fullReference $marker · Status", sharedHistoryCardDescription(automatic))
+            assertEquals("$fullReference $marker · Status", sharedHistoryCardDescription(unnamed))
+            assertEquals("$name · $fullReference · Status", sharedHistoryCardDescription(unknown))
+            assertEquals("$fullReference · Status", sharedHistoryCardDescription(manual))
+        }
     }
 
     @Test fun translatedLabelsCannotChangeActionSemantics() {

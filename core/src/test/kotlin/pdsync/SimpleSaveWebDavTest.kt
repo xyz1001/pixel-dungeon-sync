@@ -9,6 +9,24 @@ import kotlin.test.*
 
 class SimpleSaveWebDavTest {
  @TempDir lateinit var root:Path
+ @Test fun automaticUploadPersistsFlagWithoutExtraRequests() {
+  MockWebServer().use {server->
+   server.start()
+   val store=AppendOnlyWebDav(server.url("/").toString(),"game","profile","user","test").simpleStore()
+   server.enqueue(MockResponse().setResponseCode(404))
+   repeat(3){server.enqueue(MockResponse().setResponseCode(201))}
+   val snapshot=SaveUpload(mapOf("x" to hash(byteArrayOf(1))),byteArrayOf(1),"name")
+   val result=SimpleSaveSync(store,root.resolve("baseline")).upload({},{snapshot},automaticBackup=true) as SaveUploadResult.Complete
+   val requests=List(4){server.takeRequest()}
+   assertEquals(listOf("GET","PUT","PUT","PUT"),requests.map {it.method})
+   val nodeBytes=requests[2].body.readByteArray()
+   assertEquals("true",json.parseToJsonElement(nodeBytes.decodeToString()).let { it as kotlinx.serialization.json.JsonObject }["automaticBackup"].toString())
+   assertEquals(result.node,SimpleSaveSync.decode(nodeBytes))
+   server.enqueue(MockResponse().setResponseCode(200).setBody(nodeBytes.decodeToString()))
+   assertTrue(store.node(result.node.hashId)!!.automaticBackup)
+   assertEquals(5,server.requestCount)
+  }
+ }
  @Test fun renamePutAndFreshGetPreserveIdentityAndFailureThrows() {
   MockWebServer().use {server->
    server.start()

@@ -83,7 +83,7 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
   val remoteSnapshot=Snapshot(manifest(node),byteArrayOf())
   return AppendConflict(setOf(tip),listOf(AppendBranch(commit(node),remoteSnapshot)),files,overwriteTargetSnapshotId=tip)
  }
- private fun upload(store:AppendOnlyWebDav,stopped:()->Boolean,confirmed:String?=null):AppendPushResult = desktopLocked {
+  private fun upload(store:AppendOnlyWebDav,stopped:()->Boolean,confirmed:String?=null,automaticBackup:Boolean=false):AppendPushResult = desktopLocked {
   val cloud=bind(store);var files=emptyMap<String,String>()
    check(!Files.exists(restoreMarker,LinkOption.NOFOLLOW_LINKS)) { "A restore was interrupted; retry the restore before uploading" }
    val result=protocol(cloud).upload({}, {
@@ -93,7 +93,7 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
     guard(stopped);fixedRoot()
     require(files==this.files()) { "Local content changed during capture" }
     SaveUpload(files,WholeSaveTree.encode(entries),currentName.takeIf {currentNameHash==WholeSaveTree.contentId(files)}.orEmpty(),fullTree=true)
-  },confirmed,{if(Thread.currentThread().isInterrupted)throw InterruptedException()})
+   },confirmed,{if(Thread.currentThread().isInterrupted)throw InterruptedException()},automaticBackup)
   when(result) {
    is SaveUploadResult.Conflict -> {latest=result.latest;AppendPushResult.Diverged(conflict(files,result.latest))}
    is SaveUploadResult.Complete -> {
@@ -104,7 +104,7 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
   }
  }
  fun pushFromHome(history:SyncHistory?,store:AppendOnlyWebDav,stopped:()->Boolean):HomePushResult = HomePushResult.Published(upload(store,stopped))
- fun automaticPush(store:AppendOnlyWebDav,stopped:()->Boolean):AutomaticPushResult = AutomaticPushResult.Published(upload(store,stopped))
+  fun automaticPush(store:AppendOnlyWebDav,stopped:()->Boolean):AutomaticPushResult = AutomaticPushResult.Published(upload(store,stopped,automaticBackup=true))
  fun overwriteCloudConflict(conflict:AppendConflict,selected:String,store:AppendOnlyWebDav,stopped:()->Boolean):AppendPushResult {
   require(selected==conflict.overwriteTargetSnapshotId)
   return upload(store,stopped,selected)
