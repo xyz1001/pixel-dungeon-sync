@@ -133,8 +133,9 @@ fun SharedHistorySection(
                 .semantics { contentDescription = SharedMessages.HISTORY_ACCESSIBILITY.text() }) {
                 Row(Modifier.width(canvasWidth).background(Color(0xFFF1F5F9))
                     .drawBehind { drawLine(SharedUiColors.fieldBorder,
-                        Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }) {
-                    for (label in listOf(SharedMessages.CLOUD_SAVE.text(), SharedMessages.LOCAL.text())) {
+                        Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) },
+                    horizontalArrangement = Arrangement.Absolute.Left) {
+                    for (label in listOf(SharedMessages.LOCAL.text(), SharedMessages.CLOUD_SAVE.text())) {
                         Box(Modifier.width(canvasWidth / 2).padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
                             Text(label, color = SharedUiColors.label, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
                         }
@@ -255,7 +256,7 @@ private fun SharedHistoryCanvas(
                 pair.first.place(card.left.roundToInt(), card.top.roundToInt())
                 pair.second.place(rename.left.roundToInt(), rename.top.roundToInt())
             }
-            empty?.place((canvasWidth / 2 + 16.dp).roundToPx(), 12.dp.roundToPx())
+            empty?.place(16.dp.roundToPx(), 12.dp.roundToPx())
         }
     }
 }

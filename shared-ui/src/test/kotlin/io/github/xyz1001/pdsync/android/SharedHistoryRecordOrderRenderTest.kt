@@ -101,7 +101,7 @@ class SharedHistoryRecordOrderRenderTest {
                         assertEquals(3, state.graph.commits.size)
                         assertArrowOutsideTargets(layout)
                         val restore = layout.arrows.single { it.edge.fromId == "local-current" }
-                        assertTrue(restore.tip.x < restore.start.x, "restored local content points toward its matching cloud card")
+                        assertTrue(restore.tip.x > restore.start.x, "restored local content points toward its matching cloud card")
                         assertEquals(listOf("original", "branch"), state.graph.commits.getValue("resolution").parents,
                             "Both projected cloud directions come from actual stored parent relationships")
                         assertEquals(state.graph.commits.getValue("original").snapshot,
@@ -115,10 +115,10 @@ class SharedHistoryRecordOrderRenderTest {
                             assertTrue(assertNotNull(observed.scroll).maxValue > 0)
                             val before = observed.origin
                             scene.sendPointerEvent(PointerEventType.Scroll, viewport.center, scrollDelta = Offset(80f, 0f))
-                            render(scene, "record-order-${locale.language}-$width-$scale-local")
-                            assertTrue(observed.origin.x < before.x, "the existing horizontal scroll exposes the local record")
+                            render(scene, "record-order-${locale.language}-$width-$scale-cloud")
+                            assertTrue(observed.origin.x < before.x, "the existing horizontal scroll exposes the cloud record")
                             assertEquals(observed.scroll!!.maxValue, observed.scroll!!.value,
-                                "the local screenshot shows the complete right-hand card")
+                                "the cloud screenshot shows the complete right-hand card")
                             assertEquals(layout.cards, observed.layout!!.cards)
                         }
                     } finally { scene.close() }
@@ -156,7 +156,7 @@ class SharedHistoryRecordOrderRenderTest {
                     else -> HistoryEdge("local-baseline", "resolution", sameContent = true)
                 }
                 val cross = layout.arrows.single { it.edge == expected }
-                assertTrue(cross.tip.x < cross.start.x, "local baseline always points toward its matching cloud card")
+                assertTrue(cross.tip.x > cross.start.x, "local baseline always points toward its matching cloud card")
                 assertEquals(setOf(HistoryEdge("resolution", "branch"), HistoryEdge("branch", "resolution")),
                     layout.arrows.filter { it.edge.fromId in setOf("resolution", "branch") &&
                         it.edge.toId in setOf("resolution", "branch") }.map { it.edge }.toSet(),

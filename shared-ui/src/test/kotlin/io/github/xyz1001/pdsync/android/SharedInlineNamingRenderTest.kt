@@ -69,6 +69,11 @@ class SharedInlineNamingRenderTest {
                 render(scene, "$width-$action-closed")
                 val nodeId = if (width == 1280) "local-baseline" else "cloud"
                 val closedLayout = assertNotNull(observation.layout)
+                if (width == 390) {
+                    val local = observation.rootRect(closedLayout.cards.getValue("local-baseline"))
+                    scene.sendPointerEvent(PointerEventType.Scroll, local.center, scrollDelta = Offset(80f, 0f))
+                    render(scene, "$width-$action-cloud")
+                }
                 click(scene, observation.renamePoint(nodeId))
                 render(scene, "$width-$action-open")
                 val field = observation.fields.getValue("name")

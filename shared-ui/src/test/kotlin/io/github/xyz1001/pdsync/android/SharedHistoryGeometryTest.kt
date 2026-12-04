@@ -26,12 +26,14 @@ class SharedHistoryGeometryTest {
         assertEquals(248f, layout.cards.getValue("new").width)
         val base = layout.cards.getValue("base")
         val local = layout.cards.getValue("local-baseline")
+        assertEquals(16f, local.left)
+        assertEquals(16f, layout.width - base.right)
         assertEquals(base.center.y, local.center.y, "equal-time unequal-height cards share a measured center line")
         assertTrue(base.top < local.top)
         assertEquals(layout.renameActions.getValue("base").top, layout.renameActions.getValue("local-baseline").top)
         val cross = layout.arrows.single { it.edge.toId == "local-baseline" }
-        assertEquals(Offset(base.right, base.center.y), cross.start)
-        assertTrue(cross.tip.x < local.left)
+        assertEquals(Offset(base.left, base.center.y), cross.start)
+        assertTrue(cross.tip.x > local.right)
         val same = layout.arrows.single { it.edge.toId == "new" }
         assertEquals(base.center.x, same.start.x)
         assertEquals(base.center.x, same.tip.x)
@@ -71,18 +73,18 @@ class SharedHistoryGeometryTest {
         assertNull(sharedHistoryArrow(HistoryEdge("a", "missing"), cards))
     }
 
-    @Test fun contentMatchHasOneLeftFacingHeadAndTransferDirectionsRemainUnchanged() {
-        val cards = mapOf("cloud" to Rect(20f, 12f, 260f, 112f), "local" to Rect(300f, 12f, 540f, 112f))
+    @Test fun contentMatchHasOneRightFacingHeadAndTransferDirectionsRemainUnchanged() {
+        val cards = mapOf("local" to Rect(20f, 12f, 260f, 112f), "cloud" to Rect(300f, 12f, 540f, 112f))
         val match = assertNotNull(sharedHistoryArrow(HistoryEdge("local", "cloud", sameContent = true), cards))
-        assertEquals(Offset(300f, 62f), match.start)
-        assertEquals(Offset(265f, 62f), match.tip)
-        assertTrue(match.headLeft.x > match.tip.x && match.headRight.x > match.tip.x)
+        assertEquals(Offset(260f, 62f), match.start)
+        assertEquals(Offset(295f, 62f), match.tip)
+        assertTrue(match.headLeft.x < match.tip.x && match.headRight.x < match.tip.x)
         val restore = assertNotNull(sharedHistoryArrow(HistoryEdge("cloud", "local"), cards))
-        assertEquals(Offset(260f, 62f), restore.start); assertEquals(Offset(295f, 62f), restore.tip)
-        assertTrue(restore.headLeft.x < restore.tip.x && restore.headRight.x < restore.tip.x)
+        assertEquals(Offset(300f, 62f), restore.start); assertEquals(Offset(265f, 62f), restore.tip)
+        assertTrue(restore.headLeft.x > restore.tip.x && restore.headRight.x > restore.tip.x)
         val upload = assertNotNull(sharedHistoryArrow(HistoryEdge("local", "cloud"), cards))
-        assertTrue(upload.tip.x < upload.start.x)
-        assertTrue(upload.headLeft.x > upload.tip.x && upload.headRight.x > upload.tip.x)
+        assertTrue(upload.tip.x > upload.start.x)
+        assertTrue(upload.headLeft.x < upload.tip.x && upload.headRight.x < upload.tip.x)
     }
 
     @Test fun shaftStopsAtHeadBaseInEveryDirectionAndDensity() {

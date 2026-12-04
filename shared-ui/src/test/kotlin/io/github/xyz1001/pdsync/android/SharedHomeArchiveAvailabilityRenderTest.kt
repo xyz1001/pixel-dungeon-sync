@@ -2,6 +2,7 @@
 
 package io.github.xyz1001.pdsync.android
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +104,7 @@ class SharedHomeArchiveAvailabilityRenderTest {
             val label = "selected-history-$width-${if (metadataOnly) "metadata" else "objects"}"
             try {
                 render(scene, "$label-initial")
+                revealCloudLane(scene, bounds, "$label-cloud")
                 assertEquals(2, host.state.history!!.cloudCount, "Different snapshot UUIDs with identical complete maps share one cloud card")
                 assertEquals(setOf(old.id, tip.id), host.state.history!!.nodes.filter { it.selectable }.map { it.id }.toSet())
                 assertFalse(sameBytesOlder.id in bounds.layout!!.cards, "The older duplicate must not remain an extra selectable save")
@@ -174,6 +176,7 @@ class SharedHomeArchiveAvailabilityRenderTest {
             val scene = scene(width, host, bounds, height = 1800)
             try {
                 render(scene, "grouped-hidden-selection-$width")
+                revealCloudLane(scene, bounds, "grouped-hidden-selection-$width-cloud")
                 assertEquals(1, host.state.history!!.cloudCount)
                 assertFalse(hidden.id in bounds.layout!!.cards)
                 assertEquals(representative.snapshot.id, host.state.selectedSnapshotId)
@@ -368,10 +371,12 @@ class SharedHomeArchiveAvailabilityRenderTest {
         val elements = mutableMapOf<String, Rect>()
         var origin = Offset.Zero
         var layout: SharedHistoryCanvasLayout? = null
+        var viewport: Rect? = null
         override fun element(name: String, boundsInRoot: Rect) { elements[name] = boundsInRoot }
         override fun canvas(positionInRoot: Offset, layout: SharedHistoryCanvasLayout) {
             origin = positionInRoot; this.layout = layout
         }
+        override fun viewport(boundsInRoot: Rect, scrollState: ScrollState) { viewport = boundsInRoot }
     }
 
     private fun scene(width: Int, host: Host, bounds: Observation, height: Int = 757) =
@@ -390,6 +395,13 @@ class SharedHomeArchiveAvailabilityRenderTest {
     private fun clickArchives(scene: ImageComposeScene, bounds: Observation) {
         click(scene, bounds.elements.getValue("upload").center)
         click(scene, bounds.elements.getValue("restore").center)
+    }
+
+    private fun revealCloudLane(scene: ImageComposeScene, bounds: Observation, screenshot: String) {
+        val viewport = checkNotNull(bounds.viewport)
+        if (viewport.width >= checkNotNull(bounds.layout).width) return
+        scene.sendPointerEvent(PointerEventType.Scroll, viewport.center, scrollDelta = Offset(80f, 0f))
+        render(scene, screenshot)
     }
 
     private fun click(scene: ImageComposeScene, point: Offset) {

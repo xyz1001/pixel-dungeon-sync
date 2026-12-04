@@ -127,12 +127,13 @@ class SharedHistoryRenderTest {
                 assertEquals(base.center.y, baseline.center.y, "a baseline and its cloud record align measured opposite-lane centers")
                 assertTrue(base.height > baseline.height, "different measured heights must still share their time-row center")
                 assertTrue(newest.height > base.height, "real measured long names and details must wrap")
-                assertEquals(canvas.width / 2, baseline.center.x - base.center.x)
+                assertEquals(canvas.width / 2, base.center.x - baseline.center.x)
+                assertTrue(current.right < canvas.width / 2 && newest.left > canvas.width / 2)
                 assertEquals(view.edges.toSet(), canvas.arrows.map { it.edge }.toSet())
                 val transfer = canvas.arrows.single { it.edge == HistoryEdge("local-baseline", "base", sameContent = true) }
-                assertEquals(Offset(baseline.left, baseline.center.y), transfer.start)
-                assertTrue(transfer.tip.x > base.right && transfer.tip.x < transfer.start.x,
-                    "local baseline points left toward matching cloud content and stops outside its card")
+                assertEquals(Offset(baseline.right, baseline.center.y), transfer.start)
+                assertTrue(transfer.tip.x < base.left && transfer.tip.x > transfer.start.x,
+                    "local baseline points right toward matching cloud content and stops outside its card")
                 for (arrow in canvas.arrows) {
                     val target = canvas.cards.getValue(arrow.edge.toId)
                     assertFalse(target.contains(arrow.tip), "tip outside card: ${arrow.edge}")
@@ -147,7 +148,7 @@ class SharedHistoryRenderTest {
                     val cloudEdge = canvas.arrows.single { it.edge == HistoryEdge("middle", "newest") }
                     assertColorNear(pixels, observed.rootPoint((cloudEdge.start + cloudEdge.tip) / 2f),
                         0x94a3b8, "the measured cloud edge must actually be painted")
-                    assertColorNear(pixels, observed.rootPoint(transfer.tip), 0x006877,
+                    assertColorNear(pixels, observed.rootPoint((transfer.tip + transfer.shaftEnd) / 2f), 0x006877,
                         "the transfer arrowhead must actually be painted outside the target")
                     val dirtyEdge = canvas.arrows.single { it.edge.dashed }
                     val upper = dirtyEdge.tip.y.toInt() + 16
@@ -276,18 +277,20 @@ class SharedHistoryRenderTest {
                 val cloud = layout.cards.getValue("remote")
                 val local = layout.cards.getValue("local-current")
                 assertEquals(cloud.center.y, local.center.y)
-                assertEquals(16f, layout.width - local.right)
+                assertEquals(16f, local.left)
+                assertEquals(16f, layout.width - cloud.right)
                 assertTrue(layout.height <= maxOf(cloud.height, local.height) + 57f)
                 assertFalse(presentation.nodes.single { it.id == "local-current" }.dirty)
                 val relation = layout.arrows.single()
                 assertTrue(relation.edge.sameContent)
-                assertEquals(32f, local.left - cloud.right)
+                assertEquals(32f, cloud.left - local.right)
                 assertEquals("local-current", relation.edge.fromId)
                 assertEquals("remote", relation.edge.toId)
-                assertEquals(local.left, relation.start.x)
-                assertTrue(relation.tip.x > cloud.right && relation.tip.x < relation.start.x)
-                assertTrue(relation.headLeft.x > relation.tip.x && relation.headRight.x > relation.tip.x)
-                assertColorNear(pixels, observed.rootPoint(relation.tip), 0x006877, "single left-facing arrowhead must be painted")
+                assertEquals(local.right, relation.start.x)
+                assertTrue(relation.tip.x < cloud.left && relation.tip.x > relation.start.x)
+                assertTrue(relation.headLeft.x < relation.tip.x && relation.headRight.x < relation.tip.x)
+                assertColorNear(pixels, observed.rootPoint((relation.tip + relation.shaftEnd) / 2f), 0x006877,
+                    "single right-facing arrowhead must be painted")
                 val middle = (relation.start + relation.tip) / 2f
                 assertColorNear(pixels, observed.rootPoint(middle), 0x006877, "unlabelled connector must remain continuous")
             } finally { scene.close() }

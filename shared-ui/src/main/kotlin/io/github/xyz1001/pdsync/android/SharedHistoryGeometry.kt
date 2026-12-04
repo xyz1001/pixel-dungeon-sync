@@ -65,7 +65,8 @@ internal fun sharedHistoryCanvasLayout(
     val rename = linkedMapOf<String, Rect>()
     presentation.nodes.forEach { node ->
         val measured = measurements.getValue(node.id)
-        val left = node.column * lane + inset
+        // Core columns are cloud=0 and local=1; the UI puts local on the left.
+        val left = (1 - node.column) * lane + inset
         // Equal save times share an actual center line even when one card wraps to more lines.
         val rowTop = tops[node.row] + top
         val y = rowTop + (cardHeights[node.row] - measured.cardHeight) / 2f

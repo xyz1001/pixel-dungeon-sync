@@ -37,11 +37,11 @@ import kotlin.test.assertTrue
 class SharedHistoryArrowRenderTest {
     @Test fun shaftNeverProtrudesBeyondHeadAtNarrowAndDesktopWidths() {
         val cases = listOf(
-            Triple("right", listOf(node("a", 0, 0), node("b", 1, 0)), HistoryEdge("a", "b")),
-            Triple("left", listOf(node("a", 0, 0), node("b", 1, 0)), HistoryEdge("b", "a", sameContent = true)),
-            Triple("up", listOf(node("a", 0, 0), node("b", 0, 1)), HistoryEdge("b", "a")),
-            Triple("down", listOf(node("a", 0, 0), node("b", 0, 1)), HistoryEdge("a", "b")),
-            Triple("dashed", listOf(node("a", 0, 0), node("b", 0, 1)), HistoryEdge("b", "a", dashed = true)),
+            Triple("left", listOf(node("a", 0, 0), node("b", 1, 0)), HistoryEdge("a", "b")),
+            Triple("right", listOf(node("a", 0, 0), node("b", 1, 0)), HistoryEdge("b", "a", sameContent = true)),
+            Triple("up", listOf(node("a", 1, 0), node("b", 1, 1)), HistoryEdge("b", "a")),
+            Triple("down", listOf(node("a", 1, 0), node("b", 1, 1)), HistoryEdge("a", "b")),
+            Triple("dashed", listOf(node("a", 1, 0), node("b", 1, 1)), HistoryEdge("b", "a", dashed = true)),
         )
         // High-density software rendering exposes the old round cap as several real pixels.
         val density = 3f
@@ -148,7 +148,7 @@ class SharedHistoryArrowRenderTest {
                 val measured = assertNotNull(layout)
                 assertEquals(expected, measured.arrows.map { it.edge }.toSet())
                 val match = measured.arrows.single { it.edge.fromId == "local-current" }
-                assertTrue(match.tip.x < match.start.x, "local match always points toward cloud")
+                assertTrue(match.tip.x > match.start.x, "local match always points toward cloud")
                 val ancestry = measured.arrows.single { it.edge.fromId != "local-current" }
                 assertTrue(ancestry.tip.y < ancestry.start.y, "actual parent group points toward newer child group")
                 assertEquals(8f, (match.tip - match.shaftEnd).getDistance(), 0.001f)
