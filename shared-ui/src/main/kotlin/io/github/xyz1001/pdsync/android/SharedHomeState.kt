@@ -1,6 +1,7 @@
 package io.github.xyz1001.pdsync.android
 
 import pdsync.i18n.SharedMessages
+import pdsync.presentation.HistoryNode
 import pdsync.presentation.HistoryPresentation
 
 /**
@@ -30,6 +31,7 @@ data class SharedHomeState @JvmOverloads constructor(
     val canAppreciate: Boolean = false,
     /** A current home history read is available; this never grants save-write permission. */
     val canRefreshHistory: Boolean = false,
+    val canDeleteSnapshot: Boolean = false,
 )
 
 enum class SharedHomeStatusKind { NEUTRAL, SYNCED, WARNING, EXPIRED, RUNNING, CONFLICT }
@@ -56,6 +58,7 @@ interface SharedHomeActions {
     fun selectSnapshot(snapshotId: String)
     /** Null identifies the real current local directory, as in SharedHistorySection. */
     fun rename(snapshotId: String?)
+    fun deleteSnapshot(snapshotId: String) {}
     fun changeHistoryPage(page: Int)
     fun refreshHistory() {}
 }
@@ -73,6 +76,16 @@ internal val SharedHomeState.targetTitle: String
     get() = if (selectedSnapshotId == null) SharedMessages.DEFAULT_RESTORE.text() else SharedMessages.SELECTED_SAVE_TITLE.text()
 internal val SharedHomeRestoreTarget.summary: String
     get() = listOf(name, source, time).filter(String::isNotBlank).joinToString(" · ")
+
+/** Both the visible card and its real operation ID must still match at submission. */
+data class SharedCloudSaveTarget(val page: Int, val nodeId: String, val snapshotId: String)
+
+internal fun HistoryNode.cloudSaveTarget(page: Int): SharedCloudSaveTarget? =
+    snapshotId?.takeIf { it.isNotBlank() && column == 0 && selectable &&
+        id != "local-current" && id != "local-baseline" }?.let { SharedCloudSaveTarget(page, id, it) }
+
+internal fun HistoryPresentation.cloudSave(target: SharedCloudSaveTarget): HistoryNode? =
+    if (page != target.page) null else nodes.firstOrNull { it.cloudSaveTarget(page) == target }
 
 /** Retained callbacks consult the latest capabilities and real IDs, including after navigation. */
 internal class SharedHomeInteractions(
@@ -99,6 +112,13 @@ internal class SharedHomeInteractions(
             if (snapshotId == null) it.id == "local-current" else it.snapshotId == snapshotId
         } == true
         if (current.canInteract && valid) actions().rename(snapshotId)
+    }
+
+    fun deleteSnapshot(target: SharedCloudSaveTarget) {
+        val current = state()
+        if (current.canDeleteSnapshot && current.canInteract && current.history?.cloudSave(target) != null) {
+            actions().deleteSnapshot(target.snapshotId)
+        }
     }
 
     fun changeHistoryPage(page: Int) {

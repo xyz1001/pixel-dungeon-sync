@@ -27,6 +27,7 @@ class SharedHomeStateTest {
         override fun launch() = operation("launch")
         override fun selectSnapshot(snapshotId: String) { calls += "select:$snapshotId" }
         override fun rename(snapshotId: String?) { calls += "rename:$snapshotId" }
+        override fun deleteSnapshot(snapshotId: String) = operation("delete:$snapshotId")
         override fun changeHistoryPage(page: Int) { calls += "page:$page" }
         override fun refreshHistory() = operation("refresh")
         fun all() {
@@ -139,6 +140,30 @@ class SharedHomeStateTest {
         repeat(2) { retained() }
         host.interactions.restore(); host.interactions.launch()
         assertEquals(listOf("upload"), host.calls)
+    }
+
+    @Test fun cloudDeleteRechecksWriteCapabilityPageAndExactCloudIdentity() {
+        val baseline = local.copy(id = "local-baseline", snapshotId = cloud.snapshotId, selectable = true)
+        val ready = ready().let { it.copy(history = it.history!!.copy(nodes = listOf(cloud, baseline))) }
+        val enabled = ready.copy(canDeleteSnapshot = true)
+        val host = Host(enabled)
+        val delete = host.interactions::deleteSnapshot
+        val target = cloud.cloudSaveTarget(0)!!
+        for (blocked in listOf(ready, enabled.copy(pageActive = false), enabled.copy(busy = true),
+            enabled.copy(archiveLoading = true), enabled.copy(history = null),
+            enabled.copy(history = enabled.history!!.copy(page = 1)),
+            enabled.copy(history = enabled.history.copy(nodes = listOf(baseline))),
+            enabled.copy(history = enabled.history.copy(nodes = listOf(cloud.copy(snapshotId = "updated")))))) {
+            host.state = blocked
+            delete(target)
+        }
+        host.state = enabled
+        delete(target.copy(nodeId = baseline.id))
+        delete(target.copy(snapshotId = cloud.id))
+        assertTrue(host.calls.isEmpty())
+        host.lockOnOperation = true
+        repeat(2) { delete(target) }
+        assertEquals(listOf("delete:snapshot-real"), host.calls)
     }
 
     @Test fun refreshRechecksLatestCapabilityLoadingNavigationAndOperationLock() {

@@ -174,7 +174,10 @@ class DesktopSyncAccessTest {
  @Test fun everyDesktopRemoteEntryUsesGuardedFactoryAndStartupNeverUsesDavForOfficialAccount() {
   val main = Files.readString(Path.of("src/main/kotlin/pdsync/Main.kt")).replace("\r\n", "\n")
   assertFalse(main.contains("AppendOnlyWebDav("))
-  assertEquals(4, Regex("syncAccess\\.store\\(").findAll(main).count())
+   val guardedStore = Regex("syncAccess\\.store\\(")
+   assertEquals(6, guardedStore.findAll(main).count())
+   val delete = main.substringAfter("override fun deleteSnapshot(").substringBefore("override fun upload()")
+   assertEquals(2, guardedStore.findAll(delete).count(), "Deletion and the subsequent refresh both require a guarded store")
   val startup = main.substringAfter("suspend fun reconnectSaved(").substringBefore("fun openConnection(")
   assertTrue(startup.indexOf("syncAccess.beginOperation") < startup.indexOf("restoreSavedConnection"))
   assertContains(startup, "connected = true; connectionNotice = null\n     return")

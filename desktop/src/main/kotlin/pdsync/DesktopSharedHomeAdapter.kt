@@ -51,6 +51,9 @@ internal data class DesktopHomeContext(
 
 internal data class DesktopHomeSelection(val snapshotId: String?, val explicit: Boolean)
 
+internal fun desktopDeleteChangesTarget(oldDefault: String?, newDefault: String?, deletedExplicit: Boolean): Boolean =
+ oldDefault != newDefault || deletedExplicit && newDefault != null
+
 /** A successful cloud read, including a missing latest, replaces the previous unknown status. */
 internal fun desktopAutomaticStatusAfterCloudRead(paused: Boolean, conflict: Boolean): String = when {
  paused -> DesktopMessages.AUTOMATIC_UPLOAD_PAUSED_YOU_CAN_STILL_UPLOAD_MANUALLY.text()
@@ -108,7 +111,8 @@ internal object DesktopSharedHomeAdapter {
     current.serviceExpired -> pdsync.i18n.CoreSessionMessages.SERVICE_EXPIRED.text()
     current.connectingAtStartup -> DesktopMessages.READING_SAVES_AND_CONNECTION_STATUS.text()
     current.launchingGame -> DesktopMessages.STARTING_GAME.text()
-    current.busy -> when (current.operation) {
+     current.busy && current.operationStatus == pdsync.i18n.SharedMessages.DELETING_CLOUD_SAVE.text() -> current.operationStatus
+     current.busy -> when (current.operation) {
      SharedHomeOperation.UPLOAD -> DesktopMessages.UPLOADING_SAVES.text()
      SharedHomeOperation.RESTORE -> DesktopMessages.BACKING_UP_AND_RESTORING_SAVES.text()
      else -> DesktopMessages.PROCESSING_PLEASE_WAIT.text()
@@ -145,8 +149,12 @@ internal object DesktopSharedHomeAdapter {
    canAppreciate = current.serviceExpired && desktopHomeOfficialIdentity(current.config),
    // Reading is useful even with an empty/unavailable local source or an earlier failed session.
    // The account fact gates entry only; syncAccess.store still checks the current authenticated lease.
-   canRefreshHistory = complete && current.connected && !current.serviceExpired &&
-    current.historyRefreshAccessKnown,
+    canRefreshHistory = complete && current.connected && !current.serviceExpired &&
+     current.historyRefreshAccessKnown,
+    canDeleteSnapshot = current.pageActive && complete && current.connected && !current.serviceExpired &&
+     !transferLocked && current.historyRefreshAccessKnown && archiveVerified && remoteVerified &&
+     history?.simple != null && history.graph.pending.isEmpty() && !current.pendingUpload &&
+     !current.hasConflict && history.cloud.isNotEmpty(),
    pending = if (current.launchingGame) SharedHomeOperation.LAUNCH else current.operation,
    restoreTarget = target?.let { commit ->
     val snapshot = commit.snapshot

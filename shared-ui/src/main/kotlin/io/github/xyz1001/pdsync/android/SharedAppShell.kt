@@ -360,7 +360,7 @@ fun SharedTextField(
     }
 }
 
-enum class SharedButtonStyle { PRIMARY, SECONDARY, TEXT }
+enum class SharedButtonStyle { PRIMARY, SECONDARY, TEXT, DANGER }
 
 @Composable
 fun SharedActionButton(
@@ -372,8 +372,17 @@ fun SharedActionButton(
     icon: String? = null,
 ) {
     val primary = MaterialTheme.colors.primary
-    val foreground = if (style == SharedButtonStyle.PRIMARY) MaterialTheme.colors.onPrimary else MaterialTheme.colors.onSurface
-    val background = if (style == SharedButtonStyle.PRIMARY) primary else SharedUiColors.secondary
+    val filled = style == SharedButtonStyle.PRIMARY || style == SharedButtonStyle.DANGER
+    val foreground = when (style) {
+        SharedButtonStyle.DANGER -> MaterialTheme.colors.onError
+        SharedButtonStyle.PRIMARY -> MaterialTheme.colors.onPrimary
+        else -> MaterialTheme.colors.onSurface
+    }
+    val background = when (style) {
+        SharedButtonStyle.DANGER -> MaterialTheme.colors.error
+        SharedButtonStyle.PRIMARY -> primary
+        else -> SharedUiColors.secondary
+    }
     val labelContent: @Composable RowScope.() -> Unit = {
         if (icon != null) { SharedReferenceIcon(icon); Spacer(Modifier.width(8.dp)) }
         Text(label, fontSize = 14.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
@@ -386,11 +395,11 @@ fun SharedActionButton(
     } else {
         Button(onClick, modifier.heightIn(min = 42.dp), enabled = enabled,
             shape = RoundedCornerShape(50),
-            elevation = if (style == SharedButtonStyle.PRIMARY) ButtonDefaults.elevation(defaultElevation = 1.dp, pressedElevation = 2.dp, disabledElevation = 0.dp) else null,
+            elevation = if (filled) ButtonDefaults.elevation(defaultElevation = 1.dp, pressedElevation = 2.dp, disabledElevation = 0.dp) else null,
             border = if (style == SharedButtonStyle.SECONDARY) BorderStroke(1.dp, SharedUiColors.fieldBorder) else null,
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
             colors = ButtonDefaults.buttonColors(backgroundColor = background, contentColor = foreground,
                 disabledBackgroundColor = background.copy(alpha = .42f),
-                disabledContentColor = if (style == SharedButtonStyle.PRIMARY) androidx.compose.ui.graphics.Color.White else foreground.copy(alpha = .45f)), content = labelContent)
+                disabledContentColor = if (filled) foreground else foreground.copy(alpha = .45f)), content = labelContent)
     }
 }

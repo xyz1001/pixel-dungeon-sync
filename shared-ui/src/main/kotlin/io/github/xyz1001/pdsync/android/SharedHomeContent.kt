@@ -43,10 +43,14 @@ data class SharedHomeContent(
             hasConflict: Boolean,
         ): SharedHomeContent {
             if (!verified || history == null || pendingUpload || hasConflict ||
-                history.graph.pending.isNotEmpty() || history.graph.tips.size > 1 ||
-                history.currentFiles.isEmpty()) return SharedHomeContent()
+                history.graph.pending.isNotEmpty() || history.graph.tips.size > 1) return SharedHomeContent()
 
-            history.simple?.let {simple->return SharedHomeContent(simple.currentId==simple.latest,simple.currentId==(selectedId ?: simple.latest),simple.currentId==simple.latest)}
+            history.simple?.let {simple->
+                val tipMatches = simple.latest != null && simple.matchesRecord(simple.latest)
+                val target = selectedId ?: simple.latest
+                return SharedHomeContent(tipMatches,target != null && simple.matchesRecord(target),tipMatches)
+            }
+            if (history.currentFiles.isEmpty()) return SharedHomeContent()
             val tip = history.graph.tips.singleOrNull()?.let(history.graph.commits::get)
             val targetId = selectedId ?: history.defaultSnapshot
             val target = history.graph.commits.values.singleOrNull { it.snapshot.id == targetId }

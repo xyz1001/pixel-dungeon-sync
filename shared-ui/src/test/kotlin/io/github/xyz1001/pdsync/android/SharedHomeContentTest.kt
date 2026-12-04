@@ -11,6 +11,16 @@ import pdsync.SaveSummary
 import pdsync.SyncHistory
 
 class SharedHomeContentTest {
+    @Test fun simpleEmptyTreeMatchesReplacementRecordByContent() {
+        val digest = pdsync.WholeSaveTree.contentId(emptyMap())
+        val id = "a".repeat(64)
+        val node = pdsync.SaveNode(id, null, "", fullTree = true, contentHash = digest)
+        val state = SyncHistory(CommitGraph(emptyMap(), emptyMap()), id, emptyMap(), "", null, emptyMap(),
+            simple = pdsync.SimpleHistory(listOf(node), id, digest))
+        assertEquals(SharedHomeContent(true, true, true), content(state))
+        assertEquals(SharedHomeContent(true, false, true), content(state, "b".repeat(64)))
+        assertEquals(SharedHomeContent(), content(state.copy(simple = pdsync.SimpleHistory(emptyList(), null, null))))
+    }
     private val files = mapOf("game1/game.dat" to "a".repeat(64), "game1/level1.dat" to "b".repeat(64),
         "badges.dat" to "c".repeat(64))
     private fun commit(id: String, content: Map<String, String> = files, parents: List<String> = emptyList()) =

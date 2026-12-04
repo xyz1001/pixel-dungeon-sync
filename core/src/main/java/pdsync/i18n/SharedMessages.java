@@ -178,6 +178,17 @@ public final class SharedMessages {
     public static final UiText PAGE_NUMBER = new UiText("shared.page_number", "第 %1$d / %2$d 页", "Page %1$d of %2$d");
     public static final UiText OLDER = new UiText("shared.older", "更早", "Older");
     public static final UiText RENAME = new UiText("shared.rename", "重命名", "Rename");
+    public static final UiText SAVE_MORE = new UiText("shared.save_more", "更多", "More");
+    public static final UiText SAVE_MORE_FOR = new UiText("shared.save_more_for", "%1$s的更多操作", "More actions for %1$s");
+    public static final UiText DELETE_CLOUD_SAVE_MENU = new UiText("shared.delete_cloud_save_menu", "删除", "Delete");
+    public static final UiText DELETE_CLOUD_SAVE_TITLE = new UiText("shared.delete_cloud_save_title", "删除这份云端存档？", "Delete this cloud save?");
+    public static final UiText DELETE_CLOUD_SAVE = new UiText("shared.delete_cloud_save", "删除云端存档", "Delete cloud save");
+    public static final UiText DELETE_CLOUD_SAVE_SCOPE = new UiText("shared.delete_cloud_save_scope", "这份存档将从云端存档历史中移除，不会更改本机游戏文件。", "This save will be removed from cloud save history. Local game files will not change.");
+    public static final UiText DELETING_CLOUD_SAVE = new UiText("shared.deleting_cloud_save", "正在删除云端存档…", "Deleting cloud save…");
+    public static final UiText CLOUD_SAVE_DELETED = new UiText("shared.cloud_save_deleted", "已删除云端存档。", "Cloud save deleted.");
+    public static final UiText CLOUD_SAVE_DELETED_DEFAULT_CHANGED = new UiText("shared.cloud_save_deleted_default_changed", "已删除云端存档。默认恢复的云端存档已更新。", "Cloud save deleted. The default restore target has changed.");
+    public static final UiText CLOUD_SAVE_DELETE_UNCONFIRMED = new UiText("shared.cloud_save_delete_unconfirmed", "无法确认删除结果，请刷新存档历史后再试。", "Could not confirm deletion. Refresh save history before trying again.");
+    public static final UiText CLOUD_SAVE_DELETE_FAILED = new UiText("shared.cloud_save_delete_failed", "未能删除云端存档，请重试。", "Could not delete the cloud save. Please try again.");
     public static final UiText NO_LOCAL_SAVES = new UiText("shared.no_local_saves", "暂无本机存档", "No local saves yet");
     public static final UiText LOCAL_CURRENT_STATUS = new UiText("shared.local_current_status", "本机当前 · %1$s", "Current local · %1$s");
     public static final UiText CONNECT_CLOUD = new UiText("shared.connect_cloud", "连接云端", "Connect to cloud");

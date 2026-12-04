@@ -58,8 +58,11 @@ class SimpleAndroidFacadeTest {
   }
    override fun readSnapshot()=if(!observationSupported)null else AndroidSaveObservation(targetGame(),content.mapValues {(name,bytes)->AndroidSaveFile(hash(bytes),bytes.size.toLong(),if(name=="rankings.dat")1700000100000 else 1700000000000)},content.filterKeys {it.endsWith("/game.dat") || it=="rankings.dat"})
  }
- private class Store:SimpleSaveStore {
-   var tip:String?=null;val nodes=linkedMapOf<String,SaveNode>();val objects=linkedMapOf<String,ByteArray>();val calls=mutableListOf<String>();val renames=mutableListOf<SaveNode>()
+  private class Store:SimpleSaveStore {
+    var tip:String?=null;val nodes=linkedMapOf<String,SaveNode>();val objects=linkedMapOf<String,ByteArray>();val calls=mutableListOf<String>();val renames=mutableListOf<SaveNode>()
+   val deletions=mutableMapOf<String,SaveDeletion>()
+   override fun deletion(id:String)=deletions[id]
+   override fun markDeleted(deletion:SaveDeletion) {deletions[deletion.target]=deletion}
   override fun latest():String? {calls+="GET latest";return tip}
   override fun node(hashId:String):SaveNode? {calls+="GET metadata";return nodes[hashId]}
   override fun createObject(hashId:String,bytes:ByteArray):Boolean {calls+="PUT zip";return objects.putIfAbsent(hashId,bytes)==null}
@@ -68,7 +71,53 @@ class SimpleAndroidFacadeTest {
    override fun objectBytes(hashId:String):ByteArray {calls+="GET zip";return objects.getValue(hashId)}
     override fun rename(node:SaveNode) {renames+=node;nodes[node.hashId]=SimpleSaveSync.decode(SimpleSaveSync.encode(node))}
  }
-  private fun facade(bridge:Bridge,store:Store)=AndroidSyncFacade(temp.resolve("work-${sequence++}"),connection,bridge,identity,null,suppliedSimpleStore=store)
+   private fun facade(bridge:Bridge,store:Store)=AndroidSyncFacade(temp.resolve("work-${sequence++}"),connection,bridge,identity,null,suppliedSimpleStore=store)
+   @Test fun reuploadedDeletedContentCanBeMatchedRenamedAndRestored() {
+    val store=Store();val bridge=Bridge();val f=facade(bridge,store)
+    val original=requireNotNull(f.upload(f.inspectHome()).snapshotId)
+    f.deleteHistory(f.inspectHomeHistory(),original)
+    val replacement=requireNotNull(f.upload(f.inspectHome()).snapshotId)
+    assertNotEquals(original,replacement);assertNotNull(store.deletions[original])
+    val inspection=f.inspectHomeHistory();val history=f.historyPresentation(inspection)
+    assertEquals("IDENTICAL",inspection.kind);assertTrue(history.clean)
+    assertEquals(replacement,history.baseline);assertEquals(replacement,HistoryNamePresentation.currentCloudId(history))
+    f.renameCurrent(inspection,"replacement")
+    assertEquals("replacement",store.nodes.getValue(replacement).name)
+    bridge.content=files(2).toMutableMap()
+    val zip=store.objects.getValue(replacement)
+    store.objects[replacement]=WholeSaveTree.encode(bridge.tree())
+    assertFails {f.restoreSelected(f.inspectHomeHistory(),replacement,true)}
+    assertEquals(0,bridge.restores)
+    store.objects[replacement]=zip
+    val restored=f.restoreSelected(f.inspectHomeHistory(),replacement,true)
+    assertEquals(replacement,f.historyPresentation(requireNotNull(restored.refreshedInspection)).baseline)
+    files().forEach {(name,bytes)->assertContentEquals(bytes,bridge.content.getValue(name))}
+   }
+   @Test fun renameKeepsRawParentAndStaleCurrentRenameStaysLocal() {
+    val store=Store();val bridge=Bridge();val f=facade(bridge,store)
+    val first=requireNotNull(f.upload(f.inspectHome()).snapshotId)
+    bridge.content=files(2).toMutableMap();val second=requireNotNull(f.upload(f.inspectHome()).snapshotId)
+    f.deleteHistory(f.inspectHomeHistory(),first)
+    val observed=f.inspectHomeHistory()
+    f.renameHistory(observed,second,"cloud")
+    assertEquals(first,store.nodes.getValue(second).parentId)
+    store.deletions[second]=SaveDeletion(second,first)
+    f.renameCurrent(observed,"local")
+    assertEquals("cloud",store.nodes.getValue(second).name)
+    assertEquals("local",f.historyPresentation(f.inspectHome()).currentName)
+   }
+   @Test fun staleInspectionCannotRestoreOrRenameDeletedHistory() {
+    val store=Store();val bridge=Bridge();val f=facade(bridge,store)
+    val first=requireNotNull(f.upload(f.inspectHome()).snapshotId)
+    bridge.content=files(2).toMutableMap();val second=requireNotNull(f.upload(f.inspectHome()).snapshotId)
+    val observed=f.inspectHomeHistory();val exports=bridge.exports
+    f.deleteHistory(observed,first)
+    assertEquals(exports,bridge.exports);assertEquals(0,bridge.restores);assertTrue(first in store.objects)
+    assertFails {f.restoreSelected(observed,first,true)}
+    assertFails {f.renameHistory(observed,first,"deleted")}
+    val nodes=f.historyPresentation(f.inspectHomeHistory()).simple!!.nodes
+    assertEquals(listOf(second),nodes.map {it.hashId});assertNull(nodes.single().parentId)
+   }
   @Test fun renameCurrentWritesOnlyWhenCurrentContentMatchesObservedCloudNode() {
    val store=Store();val bridge=Bridge();val f=facade(bridge,store)
    val id=requireNotNull(f.upload(f.inspectHome()).snapshotId)
@@ -170,7 +219,7 @@ class SimpleAndroidFacadeTest {
   assertFalse(restored.isConflict,"successful historical restore is not an upload conflict")
   assertTrue(requireNotNull(restored.refreshedInspection).isOverwriteConflict,"explicit later upload still needs confirmation")
   assertEquals(second.snapshotId,store.tip,"restore must not publish or switch latest")
-  assertEquals(listOf("GET zip"),store.calls);assertEquals(1,bridge.restores)
+   assertEquals(listOf("GET metadata","GET zip"),store.calls);assertEquals(1,bridge.restores)
   assertEquals(files().keys,bridge.content.keys);files().forEach {(name,bytes)->assertContentEquals(bytes,bridge.content.getValue(name))}
   val forbidden=Files.walk(temp).use {paths->paths.filter {it.fileName.toString() in setOf("known","observations","history")}.toList()}
   assertTrue(forbidden.isEmpty(),"no old history database or local archive")

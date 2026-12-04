@@ -1684,6 +1684,10 @@ public final class MainActivity extends ComponentActivity implements SharedConne
                     @Override public void refreshHistory() {
                         if (isCurrentHomeAction(owner)) refreshHomeHistory();
                     }
+                    @Override public void deleteSnapshot(String snapshotId) {
+                        if (isCurrentHomeAction(owner) && canDeleteHomeSnapshot() && hasHomeSnapshot(snapshotId))
+                            deleteHomeSnapshot(snapshotId);
+                    }
                     @Override public void upload() {
                         if (isCurrentHomeAction(owner) && canHomeUpload()) requestUpload();
                     }
@@ -1712,7 +1716,7 @@ public final class MainActivity extends ComponentActivity implements SharedConne
                         historyPage = requestedPage;
                         render();
                     }
-                }, this.homeNaming, serviceExpired && isOfficialAccount(this.connection) && !this.installer.hasActiveRequest(), canRefreshHomeHistory());
+                }, this.homeNaming, serviceExpired && isOfficialAccount(this.connection) && !this.installer.hasActiveRequest(), canRefreshHomeHistory(), canDeleteHomeSnapshot());
     }
 
     /** Display-only HOME status is reused behind the conflict modal; never grants permission. */
@@ -1806,6 +1810,80 @@ public final class MainActivity extends ComponentActivity implements SharedConne
     private boolean canHomeUpload() {
         return homeAccountAccessAvailable() && isForegroundHome() && !this.busy && canRequestSaveAccess() && !restoreNeedsAttention()
                 && homeArchiveAvailability().getUploadSourceAvailable() && !homeContent().getUploadUnnecessary();
+    }
+
+    private boolean canDeleteHomeSnapshot() {
+        return isForegroundHome() && !this.busy && homeAccountAccessAvailable()
+                && !this.installer.hasActiveRequest() && canRequestSaveAccess()
+                && this.homeObservationOwner != null
+                && this.homeObservationOwner.accepts(currentHomeContext(0), true, false)
+                && this.connection != null && this.connection == SyncRuntime.currentConnection()
+                && this.facade != null && this.inspection != null && this.history != null
+                && this.history.getSimple() != null && this.history.getGraph().getPending().isEmpty()
+                && !this.history.getCloud().isEmpty() && this.cloudVerified
+                && this.progress == OnboardingProgress.COMPLETE && readyForSaves()
+                && !restoreNeedsAttention() && !this.inspection.isRetryablePending()
+                && kind() != OnboardingKind.BLOCKED && kind() != OnboardingKind.BRANCHED
+                && !this.archiveReads.loading() && !isHomeArchiveLoading();
+    }
+
+    private static final class DeleteHomeOutcome {
+        boolean committed;
+        Exception failure;
+        AndroidSyncFacade.Inspection inspection;
+        SyncHistory history;
+        long generation;
+    }
+
+    private void deleteHomeSnapshot(final String snapshotId) {
+        final OperationReceiptContext context = captureOperationReceiptContext();
+        if (context == null || !canDeleteHomeSnapshot() || !hasHomeSnapshot(snapshotId)) return;
+        final AndroidSyncFacade.Inspection observed = this.inspection;
+        final String oldDefault = this.history.getDefaultSnapshot();
+        final boolean deletedExplicitSelection = snapshotId.equals(this.selected)
+                && snapshotId.equals(this.explicitHomeSelection);
+        work(DiagnosticAction.OTHER, pdsync.i18n.SharedMessages.DELETING_CLOUD_SAVE.text(), () -> {
+            DeleteHomeOutcome result = new DeleteHomeOutcome();
+            try {
+                if (!isForegroundHome() || !currentOperationReceipt(context) || this.inspection != observed) throw new StaleArchiveReadException();
+                AndroidSyncFacade owner = sync();
+                if (owner != context.facade || !currentOperationReceipt(context)) throw new StaleArchiveReadException();
+                owner.deleteHistory(observed, snapshotId);
+                result.committed = true;
+                if (!currentOperationReceipt(context)) throw new StaleArchiveReadException();
+                result.inspection = owner.inspectHomeHistory();
+                result.generation = owner.observationGeneration();
+                result.history = owner.historyPresentation(result.inspection);
+            } catch (Exception failure) { result.failure = failure; }
+            return result;
+        }, result -> {
+            if (!currentOperationReceipt(context)) return;
+            if (result.failure != null || result.history == null
+                    || context.facade.observationGeneration() != result.generation) {
+                boolean unconfirmed = result.failure instanceof pdsync.SaveDeletionUnconfirmedException;
+                if (result.committed || unconfirmed) {
+                    this.cloudVerified = false; this.inspection = null; this.history = null; this.homeObservationOwner = null;
+                    if (result.committed && snapshotId.equals(this.selected)) { this.selected = null; this.explicitHomeSelection = null; }
+                }
+                this.feedbackError = true;
+                this.notice = result.committed
+                        ? pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETED.text() + "\n" + pdsync.i18n.SharedMessages.READ_FAILED.text() + " " + pdsync.i18n.SharedMessages.REFRESH.text()
+                        : unconfirmed ? pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETE_UNCONFIRMED.text()
+                        : pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETE_FAILED.text();
+                return;
+            }
+            if (snapshotId.equals(this.selected)) { this.selected = null; this.explicitHomeSelection = null; }
+            this.inspection = result.inspection; this.history = result.history;
+            this.cloudVerified = true; this.homeObservationOwner = currentHomeContext(0);
+            if (this.explicitHomeSelection == null || !hasHomeSnapshot(this.selected)) {
+                this.selected = this.history.getDefaultSnapshot(); this.explicitHomeSelection = null;
+            }
+            this.feedbackError = false;
+            this.notice = !java.util.Objects.equals(oldDefault, this.history.getDefaultSnapshot())
+                    || deletedExplicitSelection && this.history.getDefaultSnapshot() != null
+                    ? pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETED_DEFAULT_CHANGED.text()
+                    : pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETED.text();
+        });
     }
 
     private boolean canHomeRestore() {

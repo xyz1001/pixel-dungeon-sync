@@ -32,6 +32,26 @@ class DesktopSimpleHomeTest {
   val state=DesktopSharedHomeAdapter.state(context(history()).copy(config=config.copy(username="other")))
   assertFalse(state.canUpload);assertFalse(state.canRestore)
  }
+ @Test fun deletionRequiresCurrentVerifiedSimpleWritableHistory() {
+  val ready=context(history()).copy(historyRefreshAccessKnown=true)
+  assertTrue(DesktopSharedHomeAdapter.state(ready).canDeleteSnapshot)
+  for (blocked in listOf(ready.copy(busy=true), ready.copy(pageActive=false),
+   ready.copy(historyVerified=false), ready.copy(localHistoryVerified=false),
+   ready.copy(historyOwner=config.copy(username="other")), ready.copy(historyRefreshAccessKnown=false),
+   ready.copy(pendingUpload=true), ready.copy(hasConflict=true), ready.copy(archiveLoading=true),
+   ready.copy(serviceExpired=true), ready.copy(history=history().copy(simple=null)))) {
+   assertFalse(DesktopSharedHomeAdapter.state(blocked).canDeleteSnapshot)
+  }
+ }
+ @Test fun selectionAfterDeletionKeepsOtherExplicitChoiceAndDropsRemovedOne() {
+  val remaining=history().copy(simple=SimpleHistory(listOf(SaveNode(b,null,"B")),b,b))
+  assertEquals(DesktopHomeSelection(b,true),desktopHomeSelection(remaining,b,true))
+  assertEquals(DesktopHomeSelection(b,false),desktopHomeSelection(remaining,a,true))
+  assertTrue(desktopDeleteChangesTarget(b,b,true))
+  assertTrue(desktopDeleteChangesTarget(b,a,false))
+  assertFalse(desktopDeleteChangesTarget(b,b,false))
+  assertFalse(desktopDeleteChangesTarget(null,null,true))
+ }
  @Test fun successfulEmptyCloudReadReplacesUnknownStatusWithoutDisablingUpload() {
   val empty=SyncHistory(CommitGraph(emptyMap(),emptyMap()),null,files,"",null,emptyMap(),
    simple=SimpleHistory(emptyList(),null,contentSha256(files)))

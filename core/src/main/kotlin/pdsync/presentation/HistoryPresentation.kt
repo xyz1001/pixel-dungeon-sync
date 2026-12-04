@@ -160,7 +160,7 @@ data class HistoryPresentation(
   @JvmStatic fun from(state: SyncHistory, requestedPage: Int): HistoryPresentation {
    state.simple?.let {simple->
     val ordered=simple.nodes.distinctBy {it.hashId}
-    val matchingCurrent=ordered.firstOrNull {it.hashId==simple.currentId}
+     val matchingCurrent=simple.matchingCurrent()
     val baseline=ordered.firstOrNull {it.hashId==state.baseline}
     val showBaseline=simple.currentId!=null && matchingCurrent==null && baseline!=null
     // Move the extra local-progress row to the top without separating the baseline pair.
@@ -171,14 +171,14 @@ data class HistoryPresentation(
      node.operation?.device?.let { pdsync.i18n.SharedMessages.DEVICE_NAME.text(it.label) }.orEmpty(),
      if(node.hashId==simple.latest)CoreMessages.CURRENT_CLOUD_BRANCH.text() else CoreMessages.CLOUD_HISTORY.text(),
      0,row+cloudRowOffset,
-      selectable=true,cloudHead=node.hashId==simple.latest,contentId=node.hashId,automaticBackup=node.automaticBackup)
+       selectable=true,cloudHead=node.hashId==simple.latest,contentId=node.contentId,automaticBackup=node.automaticBackup)
     }.toMutableList()
     if(showBaseline) {
      val node=requireNotNull(baseline)
      all+=HistoryNode("local-baseline",node.hashId,node.name,
       node.operation?.let { time(it.preparedAt) }.orEmpty(),
       node.operation?.device?.let { pdsync.i18n.SharedMessages.DEVICE_NAME.text(it.label) }.orEmpty(),
-      CoreMessages.SYNCED_TO_CLOUD.text(),1,ordered.indexOf(node)+cloudRowOffset,contentId=node.hashId)
+       CoreMessages.SYNCED_TO_CLOUD.text(),1,ordered.indexOf(node)+cloudRowOffset,contentId=node.contentId)
     }
     if(simple.currentId!=null)all+=HistoryNode("local-current",null,state.currentName,
      simple.localModifiedAt?.let { time(it) }.orEmpty(),simple.localDevice?.let { pdsync.i18n.SharedMessages.DEVICE_NAME.text(it.label) }.orEmpty(),

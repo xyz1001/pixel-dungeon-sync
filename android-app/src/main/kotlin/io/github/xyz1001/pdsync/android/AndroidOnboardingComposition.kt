@@ -114,6 +114,7 @@ object AndroidOnboardingComposition {
         naming: SharedHistoryNamingController,
         canAppreciate: Boolean = false,
         canRefreshHistory: Boolean = false,
+        canDeleteSnapshot: Boolean = false,
     ) {
         val targetId = selectedId ?: history?.defaultSnapshot
         val target = history?.cloud?.firstOrNull { it.snapshot.id == targetId }
@@ -123,6 +124,7 @@ object AndroidOnboardingComposition {
             statusKind = statusKind,
             canAppreciate = canAppreciate,
             canRefreshHistory = canRefreshHistory,
+            canDeleteSnapshot = canDeleteSnapshot,
             pageActive = pageActive,
             busy = busy,
             archiveLoading = archiveLoading,

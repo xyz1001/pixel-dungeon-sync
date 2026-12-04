@@ -89,6 +89,7 @@ fun SharedHistorySection(
     loading: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     refreshEnabled: Boolean = false,
+    cloudActions: ((SharedCloudSaveTarget) -> Unit)? = null,
 ) {
     val observer = LocalSharedHistoryLayoutObserver.current
     var requestedRenameNodeId by remember { mutableStateOf<String?>(null) }
@@ -148,7 +149,7 @@ fun SharedHistorySection(
                 SharedHistoryCanvas(presentation, selectedSnapshotId, busy, onSelect, { node ->
                     requestedRenameNodeId = node.id
                     onRename(node.snapshotId)
-                }, canvasWidth, naming, editingNode)
+                }, canvasWidth, naming, editingNode, cloudActions)
             }
         }
         if (presentation.nodes.isEmpty()) Text(SharedMessages.NO_HISTORY.text(), color = SharedUiColors.muted, fontSize = 13.sp)
@@ -171,6 +172,7 @@ private fun HistoryNode.matchesNaming(naming: SharedHistoryNaming): Boolean =
     if (naming.snapshotId == null) id == "local-current" else snapshotId == naming.snapshotId
 
 private class HistoryGeometryHolder { var layout: SharedHistoryCanvasLayout? = null }
+private data class HistoryActionPanel(val target: SharedCloudSaveTarget, val confirming: Boolean = false)
 
 @Composable
 private fun SharedHistoryCanvas(
@@ -182,9 +184,18 @@ private fun SharedHistoryCanvas(
     canvasWidth: Dp,
     naming: SharedHistoryNaming?,
     editingNodeId: String?,
+    cloudActions: ((SharedCloudSaveTarget) -> Unit)?,
 ) {
     val observer = LocalSharedHistoryLayoutObserver.current
     val geometry = remember(presentation) { HistoryGeometryHolder() }
+    var panel by remember { mutableStateOf<HistoryActionPanel?>(null) }
+    val requested = panel
+    val currentNode = requested?.target?.let(presentation::cloudSave)
+    val active = requested?.takeIf { !busy && cloudActions != null && currentNode != null && editingNodeId == null }
+    // Never reopen a menu/confirmation that outlived its card, page, or write capability.
+    LaunchedEffect(requested, active) {
+        if (requested != null && active == null && panel === requested) panel = null
+    }
     Layout(modifier = Modifier.width(canvasWidth)
         .drawBehind {
             drawLine(Color(0xFFE2E8F0), Offset(size.width / 2, 0f), Offset(size.width / 2, size.height),
@@ -214,7 +225,11 @@ private fun SharedHistoryCanvas(
             geometry.layout?.let { observer?.canvas(coordinates.positionInRoot(), it) }
         }, content = {
             presentation.nodes.forEach { node -> key(node.id) {
-                SharedHistoryCard(node, node.selectable && node.snapshotId == selectedSnapshotId, busy, onSelect)
+                val cloud = node.cloudSaveTarget(presentation.page)?.takeIf { cloudActions != null }
+                val openMenu: (() -> Unit)? = cloud?.let { target ->
+                    { if (!busy && editingNodeId == null) panel = HistoryActionPanel(target) }
+                }
+                SharedHistoryCard(node, node.selectable && node.snapshotId == selectedSnapshotId, busy, onSelect, openMenu)
                 Box(contentAlignment = Alignment.CenterEnd) {
                     val editing = naming != null && node.id == editingNodeId
                     val renameFocus = remember { FocusRequester() }
@@ -225,6 +240,21 @@ private fun SharedHistoryCanvas(
                     }
                     if (naming != null && editing) {
                         SharedInlineNaming(naming)
+                    } else if (cloud != null && openMenu != null) {
+                        val nodePanel = active?.takeIf { it.target == cloud }
+                        SharedCloudSaveMenu(node, canOpen = !busy && editingNodeId == null,
+                            openMenu = openMenu, open = nodePanel?.confirming == false,
+                            modalOpen = nodePanel?.confirming == true, focusRequester = renameFocus,
+                            onDismiss = { if (panel === nodePanel) panel = null },
+                            onAction = { action ->
+                                if (nodePanel != null && panel === nodePanel) when (action) {
+                                    SharedCloudSaveAction.RENAME -> {
+                                        panel = null
+                                        onRename(node)
+                                    }
+                                    SharedCloudSaveAction.DELETE -> panel = nodePanel.copy(confirming = true)
+                                }
+                            })
                     } else {
                         TextButton(onClick = { onRename(node) }, enabled = !busy,
                             modifier = Modifier.heightIn(min = 22.dp).focusRequester(renameFocus),
@@ -259,6 +289,16 @@ private fun SharedHistoryCanvas(
             empty?.place(16.dp.roundToPx(), 12.dp.roundToPx())
         }
     }
+    if (active?.confirming == true && currentNode != null && cloudActions != null) {
+        SharedCloudSaveDeleteDialog(currentNode,
+            onCancel = { if (panel === active) panel = null },
+            onConfirm = {
+                if (panel === active) {
+                    panel = null
+                    cloudActions(active.target)
+                }
+            })
+    }
 }
 
 /** The content reference and backup marker are display-only, never part of the save name. */
@@ -292,7 +332,8 @@ private fun HistoryNode.withAutomaticBackupSuffix(title: String): String {
 }
 
 @Composable
-private fun SharedHistoryCard(node: HistoryNode, selected: Boolean, busy: Boolean, onSelect: (String) -> Unit) {
+private fun SharedHistoryCard(node: HistoryNode, selected: Boolean, busy: Boolean, onSelect: (String) -> Unit,
+    openMenu: (() -> Unit)?) {
     val background = when {
         node.dirty -> Color(0xFFFFFDF5)
         selected -> Color(0xFFDFF6FB)
@@ -317,8 +358,9 @@ private fun SharedHistoryCard(node: HistoryNode, selected: Boolean, busy: Boolea
     }
     val selectableSnapshotId = node.snapshotId
     if (node.selectable && selectableSnapshotId != null) {
-        modifier = modifier.selectable(selected, enabled = !busy, role = Role.Button,
-            onClick = { onSelect(selectableSnapshotId) })
+        val select = { onSelect(selectableSnapshotId) }
+        modifier = if (openMenu == null) modifier.selectable(selected, enabled = !busy, role = Role.Button, onClick = select)
+            else modifier.cloudSaveGestures(selected, enabled = !busy, openMenu, select)
     }
     Column(modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val title = sharedHistoryCardTitle(node)

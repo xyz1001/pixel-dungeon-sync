@@ -35,7 +35,9 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
  private var latest:String?=null
  private var currentName:String?=null
  private var currentNameHash:String?=null
- private var acceptedFiles:Map<String,String>?=null
+  private var acceptedFiles:Map<String,String>?=null
+  private data class EffectiveBaseline(val raw:String?,val effective:String?)
+  private var effectiveBaseline:EffectiveBaseline?=null
  private fun protocol(store:SimpleSaveStore)=SimpleSaveSync(store,baselinePath,local::operationMetadata)
  private fun active()=requireNotNull(remote){"Read the current cloud profile first"}
  private fun bind(store:AppendOnlyWebDav):SimpleSaveStore=(suppliedStore ?: store.simpleStore()).also {remote=it}
@@ -50,14 +52,17 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
  fun baselineFiles():Map<String,String>? {
   val files=observedFiles()
   val id=if(java.nio.file.Files.exists(baselinePath))java.nio.file.Files.readString(baselinePath) else null
-   return if(WholeSaveTree.contentId(files)==id)files else acceptedFiles
+    return if(id!=null && (id==WholeSaveTree.contentId(files) || nodes.any {it.hashId==id && it.contentId==WholeSaveTree.contentId(files)}))files else acceptedFiles
  }
  private fun baseline():String?=if(java.nio.file.Files.exists(baselinePath))java.nio.file.Files.readString(baselinePath) else null
  fun syncHistory(previous:SyncHistory?=null):SyncHistory {
     fixedRoot();val files=files()
-     val summary:SaveSummary?=null
-     val baseline=baseline();val id=WholeSaveTree.contentId(files)
-     val currentId=id.takeIf { files.isNotEmpty() || it==latest || it==baseline }
+      val summary:SaveSummary?=null
+      val rawBaseline=baseline()
+      val cachedBaseline=effectiveBaseline
+      val baseline=if(cachedBaseline!=null && cachedBaseline.raw==rawBaseline)cachedBaseline.effective else rawBaseline
+      val id=WholeSaveTree.contentId(files)
+      val currentId=id.takeIf { files.isNotEmpty() || nodes.any {node->node.contentId==it} }
      val modified=runCatching { files.keys.filterNot { it.endsWith('/') }.maxOfOrNull {
       Files.getLastModifiedTime(SafePaths.checked(root.resolve(it)),LinkOption.NOFOLLOW_LINKS).toInstant()
      }?.toString() }.getOrNull()
@@ -67,19 +72,26 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
        modified,local.deviceIdentity()))
  }
  fun readHomeHistory(store:AppendOnlyWebDav,fullHistory:Boolean=false):SyncHistory {
-  val cloud=bind(store);val previousLatest=latest;latest=cloud.latest()
-  nodes=if(fullHistory)SimpleSaveProtocol.history(cloud,latest) else latest?.let {id->
-   val current=requireNotNull(cloud.node(id))
-   if(previousLatest==id && nodes.firstOrNull()?.hashId==id)listOf(current)+nodes.drop(1) else listOf(current)
-  } ?: emptyList()
-  return syncHistory()
+   val cloud=bind(store);val previousLatest=latest;latest=SimpleSaveProtocol.latest(cloud)
+   nodes=if(fullHistory)SimpleSaveProtocol.history(cloud,latest) else latest?.let {id->
+    val current=requireNotNull(SimpleSaveProtocol.node(cloud,id))
+    if(previousLatest==id && nodes.firstOrNull()?.hashId==id) {
+     val known=nodes.drop(1).mapNotNull {node->
+      if(cloud.deletion(node.hashId)!=null)null else node.copy(parentId=SimpleSaveProtocol.resolve(cloud,node.parentId))
+     }
+     knownAncestorChain(current,known)
+    } else listOf(current)
+   } ?: emptyList()
+   val rawBaseline=baseline()
+   effectiveBaseline=EffectiveBaseline(rawBaseline,SimpleSaveProtocol.resolve(cloud,rawBaseline))
+   return syncHistory()
  }
  private fun manifest(node:SaveNode,files:Map<String,String> = emptyMap(),zip:ByteArray=byteArrayOf()) =
   Manifest(game=adapter.id,profile=config.profile,version="",id=node.hashId,parent=node.parentId,sha256=hash(zip),files=files)
  private fun commit(node:SaveNode,files:Map<String,String> = emptyMap()) =
   AppendCommit(id=node.hashId,parents=listOfNotNull(node.parentId),snapshot=manifest(node,files),objectBytes=0)
  private fun conflict(files:Map<String,String>,tip:String):AppendConflict {
-  val node=nodes.find {it.hashId==tip} ?: requireNotNull(active().node(tip))
+   val node=requireNotNull(SimpleSaveProtocol.node(active(),tip))
   val remoteSnapshot=Snapshot(manifest(node),byteArrayOf())
   return AppendConflict(setOf(tip),listOf(AppendBranch(commit(node),remoteSnapshot)),files,overwriteTargetSnapshotId=tip)
  }
@@ -97,7 +109,7 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
   when(result) {
    is SaveUploadResult.Conflict -> {latest=result.latest;AppendPushResult.Diverged(conflict(files,result.latest))}
    is SaveUploadResult.Complete -> {
-    latest=result.node.hashId;acceptedFiles=files
+     latest=result.node.hashId;acceptedFiles=files;effectiveBaseline=EffectiveBaseline(result.node.hashId,result.node.hashId)
      nodes=knownAncestorChain(result.node,nodes)
     AppendPushResult.Success(commit(result.node,files),false,reused=!result.uploaded)
    }
@@ -111,16 +123,16 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
  }
  fun inspectConflict(store:AppendOnlyWebDav,stopped:()->Boolean):AppendConflict? {
    val view=readHomeHistory(store);guard(stopped)
-   return if(SimpleSaveProtocol.kind(view.currentFiles,view.baseline,latest,fullTree=true)=="BRANCHED")conflict(view.currentFiles,requireNotNull(latest)) else null
+    return if(SimpleSaveProtocol.kind(view.currentFiles,view.baseline,latest,fullTree=true,latestContentId=nodes.firstOrNull {it.hashId==latest}?.contentId)=="BRANCHED")conflict(view.currentFiles,requireNotNull(latest)) else null
  }
  private fun restore(id:String,store:SimpleSaveStore,stopped:()->Boolean,expectedBefore:Map<String,String>?=null):RestoreResult = desktopLocked {
   require(nodes.any {it.hashId==id}){"Select a current history entry"}
    guard(stopped);fixedRoot()
-    val node=requireNotNull(store.node(id));require(node.hashId==id) { "Snapshot metadata does not match the selected entry" }
+     val node=requireNotNull(SimpleSaveProtocol.node(store,id));require(node.hashId==id) { "Snapshot metadata does not match the selected entry" }
     require(node.fullTree) { "Legacy partial snapshots cannot replace a complete save directory" }
     val zip=store.objectBytes(id)
    val entries=WholeSaveTree.decode(zip);val files=WholeSaveTree.hashes(entries)
-   require(WholeSaveTree.contentId(files)==id) { "Snapshot content does not match its identity" }
+    require(WholeSaveTree.contentId(files)==node.contentId) { "Snapshot content does not match its identity" }
     val before=this.files()
     require(expectedBefore==null || before==expectedBefore) { "Local content changed before restoring" }
     val staged=Files.createTempDirectory(SafePaths.checked(root.parent),".pdsync-stage-")
@@ -137,7 +149,7 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
      Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).filter { it!=root }.forEach { Files.delete(it) } }
      Files.list(staged).use { paths -> paths.forEach { Files.move(it,SafePaths.checked(root.resolve(it.fileName))) } }
      fixedRoot();require(this.files()==files) { "Restore verification failed" }
-     protocol(store).acceptBaseline(id);acceptedFiles=files
+      protocol(store).acceptBaseline(id);acceptedFiles=files;effectiveBaseline=EffectiveBaseline(id,id)
      Files.delete(restoreMarker)
      RestoreResult(manifest(node,files,zip))
     } finally {
@@ -148,28 +160,45 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
  fun restoreRemote(id:String,store:AppendOnlyWebDav,stopped:()->Boolean)=restore(id,bind(store),stopped)
  fun restoreCloudHistory(id:String,store:AppendOnlyWebDav,allowUniqueReplacement:Boolean,expectedBefore:Map<String,String>?,stopped:()->Boolean)=restore(id,bind(store),stopped,expectedBefore)
  fun restoreHistory(id:String,stopped:()->Boolean)=restore(id,active(),stopped)
- fun checkRestore(id:String) {require(nodes.any {it.hashId==id})}
+  fun checkRestore(id:String) {require(nodes.any {it.hashId==id});requireNotNull(SimpleSaveProtocol.node(active(),id))}
  fun inspectDirectory(stopped:()->Boolean):DirectorySnapshotMetadata = desktopLocked {
     guard(stopped);fixedRoot();val files=files()
     val id=WholeSaveTree.contentId(files)
    DirectorySnapshotMetadata(displayName=currentName.takeIf {currentNameHash==id}.orEmpty(),contentSha256=id)
  }
- fun renameCurrent(name:String,stopped:()->Boolean):DirectorySnapshotMetadata {
-   guard(stopped)
-   val metadata=inspectDirectory(stopped)
+  fun renameCurrent(name:String,stopped:()->Boolean):DirectorySnapshotMetadata = desktopLocked {
+    guard(stopped)
+    fixedRoot();val id=WholeSaveTree.contentId(files())
+    val metadata=DirectorySnapshotMetadata(displayName=currentName.takeIf {currentNameHash==id}.orEmpty(),contentSha256=id)
    val renamed=sanitizeSnapshotName(name)
-   nodes.find {it.hashId==metadata.contentSha256}?.let {old->
-    val updated=old.copy(name=renamed);active().rename(updated)
-    nodes=nodes.map {if(it.hashId==old.hashId)updated else it}
+     SimpleHistory(nodes,latest,metadata.contentSha256).matchingCurrent()?.let {old->
+     val effective=SimpleSaveProtocol.node(active(),old.hashId)
+     if(effective!=null) {
+      val raw=requireNotNull(active().node(old.hashId));require(raw.hashId==old.hashId)
+      active().rename(raw.copy(name=renamed))
+      nodes=nodes.map {if(it.hashId==old.hashId)effective.copy(name=renamed) else it}
+     }
    }
    currentName=renamed;currentNameHash=metadata.contentSha256
-   return metadata.copy(displayName=renamed)
- }
- fun renameHistory(id:String,name:String,observed:SyncHistory) {
-  require(observed.simple?.nodes?.any {it.hashId==id}==true)
-  val node=requireNotNull(nodes.find {it.hashId==id}).copy(name=sanitizeSnapshotName(name))
-  active().rename(node);nodes=nodes.map {if(it.hashId==id)node else it}
- }
+    metadata.copy(displayName=renamed)
+  }
+  fun renameHistory(id:String,name:String,observed:SyncHistory) = desktopLocked {
+   require(observed.simple?.nodes?.any {it.hashId==id}==true)
+   require(nodes.any {it.hashId==id})
+    val node=requireNotNull(SimpleSaveProtocol.node(active(),id))
+    val raw=requireNotNull(active().node(id));require(raw.hashId==id)
+    val renamed=sanitizeSnapshotName(name)
+    active().rename(raw.copy(name=renamed));nodes=nodes.map {if(it.hashId==id)node.copy(name=renamed) else it}
+  }
+  fun deleteHistory(store:AppendOnlyWebDav,snapshotId:String):Unit = desktopLocked {
+   fixedRoot()
+    val removed=requireNotNull(nodes.find {it.hashId==snapshotId}) {"Select a current history entry"}
+   val cloud=bind(store)
+   SimpleSaveProtocol.delete(cloud,snapshotId)
+    if(latest==snapshotId)latest=removed.parentId
+    nodes=nodes.filterNot {it.hashId==snapshotId}.map {if(it.parentId==snapshotId)it.copy(parentId=removed.parentId) else it}
+    effectiveBaseline=effectiveBaseline?.let {if(it.effective==snapshotId)it.copy(effective=removed.parentId) else it}
+  }
  fun confirmRunIdentity(slot:String,files:Map<String,String>,sameRun:Boolean,stopped:()->Boolean):DirectorySnapshotMetadata = error("Run identity editing is not part of the current protocol")
  fun createSnapshot(stopped:()->Boolean):Nothing = error("Local archives are not part of the current protocol")
  fun archivePending():Nothing = error("There is no pending upload in the current protocol")

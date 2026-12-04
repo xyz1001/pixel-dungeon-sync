@@ -8,12 +8,14 @@ import pdsync.i18n.ManualUploadFailureMessage
 import pdsync.i18n.UiLocale
 import java.nio.file.Path
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.test.*
 
 class ManualUploadQuotaGuidanceTest {
  @TempDir lateinit var root: Path
 
  @Test fun rejectedSimpleUploadKeepsStatusAndDoesNotPublish() = MockWebServer().use { server ->
+  server.enqueue(MockResponse().setResponseCode(404))
   server.enqueue(MockResponse().setResponseCode(404))
   server.enqueue(MockResponse().setResponseCode(405).setBody("Method Not Allowed"))
   server.start()
@@ -25,11 +27,13 @@ class ManualUploadQuotaGuidanceTest {
   assertEquals("PUT", error.method)
   assertEquals("WebDAV HTTP 405", error.message)
   assertNull(sync.baseline())
-  assertEquals(2, server.requestCount)
-  val latest = server.takeRequest()
-  val objectPut = server.takeRequest()
+  assertEquals(3, server.requestCount)
+  val latest = requireNotNull(server.takeRequest(5,TimeUnit.SECONDS))
+  val deletion = requireNotNull(server.takeRequest(5,TimeUnit.SECONDS))
+  val objectPut = requireNotNull(server.takeRequest(5,TimeUnit.SECONDS))
   assertEquals("GET", latest.method)
   assertEquals("/shattered/hero/latest", latest.path)
+  assertEquals("/shattered/hero/saves/${contentSha256(snapshot.files)}.deleted.json", deletion.path)
   assertEquals("PUT", objectPut.method)
   assertEquals("/shattered/hero/saves/${contentSha256(snapshot.files)}.zip", objectPut.path)
   assertEquals("*", objectPut.getHeader("If-None-Match"))

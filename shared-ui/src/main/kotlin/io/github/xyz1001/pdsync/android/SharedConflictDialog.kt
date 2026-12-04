@@ -21,10 +21,13 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
@@ -46,6 +49,8 @@ data class SharedConfirmationState @JvmOverloads constructor(
     val busy: Boolean = false,
     val details: String = "",
     val destructive: Boolean = false,
+    /** Opt in to destructive button styling and focus Cancel rather than the dangerous action. */
+    val preferCancel: Boolean = false,
 )
 
 internal class SharedConfirmationInteractions(
@@ -106,6 +111,8 @@ internal fun SharedConfirmationDialogBody(
     val currentDismiss by rememberUpdatedState(onDismiss)
     val interactions = remember { SharedConfirmationInteractions({ currentState },
         { currentConfirm(it) }, { currentSecondary(it) }, { currentDismiss(it) }) }
+    val cancelFocus = remember { FocusRequester() }
+    if (state.preferCancel) LaunchedEffect(state.token) { cancelFocus.requestFocus() }
     Surface(modifier, color = MaterialTheme.colors.surface, shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, SharedUiColors.fieldBorder)) {
         Column(Modifier.padding(horizontal = 28.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -132,11 +139,17 @@ internal fun SharedConfirmationDialogBody(
             }
             SharedConfirmationActions(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 SharedActionButton(SharedMessages.CANCEL.text(), { interactions.dismiss(state.token) },
-                    modifier = Modifier.widthIn(min = 90.dp), enabled = !state.busy,
+                    modifier = Modifier.widthIn(min = 90.dp).then(
+                        if (state.preferCancel) Modifier.focusRequester(cancelFocus) else Modifier),
+                    enabled = !state.busy,
                     style = if (state.secondaryLabel == null) SharedButtonStyle.SECONDARY else SharedButtonStyle.TEXT)
                 SharedActionButton(state.confirmLabel, { interactions.confirm(state.token) },
                     modifier = Modifier.widthIn(min = 90.dp), enabled = !state.busy && state.confirmEnabled,
-                    style = if (state.secondaryLabel == null) SharedButtonStyle.PRIMARY else SharedButtonStyle.SECONDARY)
+                    style = when {
+                        state.preferCancel -> SharedButtonStyle.DANGER
+                        state.secondaryLabel == null -> SharedButtonStyle.PRIMARY
+                        else -> SharedButtonStyle.SECONDARY
+                    })
                 state.secondaryLabel?.let { label ->
                     SharedActionButton(label, { interactions.secondary(state.token) },
                         modifier = Modifier.widthIn(min = 90.dp), enabled = !state.busy && state.secondaryEnabled)

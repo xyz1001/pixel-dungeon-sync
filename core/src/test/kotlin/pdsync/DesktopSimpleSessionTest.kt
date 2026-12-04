@@ -10,9 +10,12 @@ class DesktopSimpleSessionTest {
  @TempDir lateinit var temp:Path
  private class Memory:SimpleSaveStore {
   var tip:String?=null
-  val nodes=linkedMapOf<String,SaveNode>();val objects=linkedMapOf<String,ByteArray>();val calls=mutableListOf<String>()
+   val nodes=linkedMapOf<String,SaveNode>();val objects=linkedMapOf<String,ByteArray>();val calls=mutableListOf<String>();val deletions=mutableMapOf<String,SaveDeletion>()
+    override fun deletion(id:String):SaveDeletion? {if(offline)throw java.io.IOException("offline");return deletions[id]}
+    override fun markDeleted(deletion:SaveDeletion) {deletions[deletion.target]=deletion;if(failAfterDelete)offline=true}
+   var offline=false;var failAfterDelete=false
   var fail:String?=null
-  private fun call(value:String) {calls+=value;if(fail==value)throw java.io.IOException(value)}
+   private fun call(value:String) {calls+=value;if(offline || fail==value)throw java.io.IOException(value)}
   override fun latest():String? {call("latest");return tip}
   override fun node(hashId:String):SaveNode? {call("node");return nodes[hashId]}
   override fun createObject(hashId:String,bytes:ByteArray):Boolean {call("object");if(hashId in objects)return false;objects[hashId]=bytes;return true}
@@ -34,7 +37,65 @@ class DesktopSimpleSessionTest {
  }
  private fun transport()=AppendOnlyWebDav("http://127.0.0.1:1","shattered","demo","","")
  private fun edit(session:DesktopSimpleSession,value:String)=Files.writeString(session.root.resolve("game1/game.dat"),value)
- private fun put(session:DesktopSimpleSession)=assertIs<AppendPushResult.Success>(assertIs<HomePushResult.Published>(session.pushFromHome(null,transport()){true}).result)
+  private fun put(session:DesktopSimpleSession)=assertIs<AppendPushResult.Success>(assertIs<HomePushResult.Published>(session.pushFromHome(null,transport()){true}).result)
+
+  @Test fun reuploadedDeletedContentCanBeMatchedRenamedAndRestored() {
+   val store=Memory();val desktop=session(store)
+   val original=put(desktop).commit.id
+   desktop.deleteHistory(transport(),original)
+   val replacement=put(desktop).commit.id
+   assertNotEquals(original,replacement);assertNotNull(store.deletions[original])
+   val history=desktop.readHomeHistory(transport(),true)
+   assertTrue(history.clean);assertEquals(replacement,history.baseline)
+   assertEquals(replacement,HistoryNamePresentation.currentCloudId(history))
+   desktop.renameCurrent("replacement"){true}
+   assertEquals("replacement",store.nodes.getValue(replacement).name)
+   edit(desktop,"changed")
+   val zip=store.objects.getValue(replacement)
+   store.objects[replacement]=WholeSaveTree.encode(WholeSaveTree.read(desktop.root))
+   assertFails {desktop.restoreCloudHistory(replacement,transport(),true,null){true}}
+   store.objects[replacement]=zip
+   desktop.restoreCloudHistory(replacement,transport(),true,null){true}
+   assertEquals("A",Files.readString(desktop.root.resolve("game1/game.dat")))
+   assertEquals(desktop.observedFiles(),desktop.baselineFiles())
+   assertEquals(replacement,desktop.syncHistory().baseline)
+  }
+
+  @Test fun deletedAncestorIsRemovedFromCachedHistoryAndCannotBeRestored() {
+   val store=Memory();val desktop=session(store)
+   val first=put(desktop).commit.id;edit(desktop,"B");val second=put(desktop).commit.id
+   desktop.readHomeHistory(transport(),true)
+   val before=Files.readString(desktop.root.resolve("game1/game.dat"))
+   desktop.deleteHistory(transport(),first)
+   assertEquals(before,Files.readString(desktop.root.resolve("game1/game.dat")))
+   assertTrue(first in store.objects)
+   assertFails {desktop.restoreCloudHistory(first,transport(),true,null){true}}
+   val refreshed=desktop.readHomeHistory(transport()).simple!!
+   assertEquals(listOf(second),refreshed.nodes.map {it.hashId})
+   assertNull(refreshed.nodes.single().parentId)
+  }
+
+  @Test fun committedDeleteAndOfflineHistoryDoNotReadRemote() {
+   val store=Memory();val desktop=session(store)
+   val first=put(desktop).commit.id;edit(desktop,"B");val second=put(desktop).commit.id
+   desktop.readHomeHistory(transport(),true);store.failAfterDelete=true
+   desktop.deleteHistory(transport(),second)
+   val history=desktop.syncHistory()
+   assertEquals(first,history.simple!!.latest);assertEquals(listOf(first),history.simple!!.nodes.map {it.hashId})
+   assertEquals(first,history.baseline)
+  }
+
+  @Test fun renamePreservesRawParentAndStaleCurrentNameIsLocal() {
+   val store=Memory();val desktop=session(store)
+   val first=put(desktop).commit.id;edit(desktop,"B");val second=put(desktop).commit.id
+   desktop.readHomeHistory(transport(),true);desktop.deleteHistory(transport(),first)
+   desktop.renameHistory(second,"renamed",desktop.syncHistory())
+   assertEquals(first,store.nodes.getValue(second).parentId)
+   store.deletions[second]=SaveDeletion(second,first)
+   desktop.renameCurrent("local"){true}
+   assertEquals("renamed",store.nodes.getValue(second).name)
+   assertEquals("local",desktop.syncHistory().currentName)
+  }
 
  @Test fun localHistoryUsesNewestIncludedFileTimeAndLocalDevice() {
   val store=Memory();val desktop=session(store)
@@ -107,7 +168,7 @@ class DesktopSimpleSessionTest {
   repeat(12) {edit(desktop,"""{"version":896,"init_ver":896,"turn":$it}""");put(desktop)}
    val reopened=DesktopSimpleSession(desktop.config,temp.resolve("state"),versions=versions,suppliedStore=store,location=location(desktop.root))
   store.calls.clear();assertEquals(1,reopened.readHomeHistory(transport()).simple!!.nodes.size)
-  assertEquals(listOf("latest","node"),store.calls)
+   assertEquals(listOf("latest","node"),store.calls)
   assertEquals(12,reopened.readHomeHistory(transport(),true).simple!!.nodes.size)
   store.calls.clear();assertEquals(12,reopened.readHomeHistory(transport()).simple!!.nodes.size)
   assertEquals(listOf("latest","node"),store.calls)

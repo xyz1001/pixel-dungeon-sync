@@ -16,7 +16,7 @@ public final class MainActivity {
     interface Task { Object run() throws Exception; }
     interface SharedHomeActions {
         void appreciate(); void settings(); void refreshHistory(); void upload(); void restore(); void launch();
-        void selectSnapshot(String id); void rename(String id); void changeHistoryPage(int page);
+        void selectSnapshot(String id); void rename(String id); void changeHistoryPage(int page); void deleteSnapshot(String id);
     }
     static final class AndroidSyncFacade {
         static final class Inspection {
@@ -95,11 +95,13 @@ public final class MainActivity {
                 String status, SharedHomeStatusKind statusKind, boolean foreground, boolean busy, boolean upload, boolean restore,
                 boolean launch, SharedHomeOperation operation, boolean loading, String selected,
                 String explicitSelection, SharedHomeContent content, String notice, boolean error,
-                String details, SharedHomeActions actions, SharedHistoryNamingController naming, boolean canAppreciate, boolean canRefreshHistory) {
+                String details, SharedHomeActions actions, SharedHistoryNamingController naming, boolean canAppreciate, boolean canRefreshHistory, boolean canDeleteSnapshot) {
             a.renderedUpload = upload; a.renderedRestore = restore; a.renderedRefresh = canRefreshHistory; a.homeActions = actions;
             a.renderedStatus = status; a.renderedKind = statusKind; a.renderedAppreciate = canAppreciate; a.renderedNotice = notice;
         }
     }
+    boolean canDeleteHomeSnapshot() { return false; }
+    void deleteHomeSnapshot(String id) { throw new AssertionError("unexpected delete"); }
     static final class AndroidHomeDialogComposition {
         static Object confirmationView(MainActivity a, SharedConfirmationState state, SyncHistory history,
                 int historyPage, Object identity, String status, SharedHomeStatusKind statusKind, String explicit, Object backdrop,

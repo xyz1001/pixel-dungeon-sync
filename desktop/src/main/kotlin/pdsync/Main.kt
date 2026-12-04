@@ -1108,6 +1108,60 @@ internal fun runSyncApplication(
          if (!homeState().refreshHistoryEnabled) return
          readRemote(refreshLocal = true)
         }
+        override fun deleteSnapshot(snapshotId: String) {
+         val manager = session ?: return
+         val observed = graphHistory ?: return
+         val ownerConfig = config ?: return
+         if (!homeState().canDeleteSnapshot || !homeState().canInteract ||
+          observed.cloud.none { it.snapshot.id == snapshotId }) return
+         val generation = pageGeneration
+         val secret = password
+         val oldDefault = observed.defaultSnapshot
+         val deletedExplicitSelection = selectedByUser && selected == snapshotId
+         fun current() = !appClosed && page == Page.HOME && pageGeneration == generation &&
+          session === manager && config == ownerConfig && password == secret
+         busy = true
+         status = pdsync.i18n.SharedMessages.DELETING_CLOUD_SAVE.text()
+         scope.launch {
+          var committed = false
+          try {
+           withContext(Dispatchers.IO) {
+            check(current())
+            manager.deleteHistory(syncAccess.store(manager.config, manager.adapter.id, secret), snapshotId)
+           }
+           committed = true
+           if (!current()) return@launch
+           graphHistory = null; history = emptyList(); remoteInspectionReady = false
+           if (selected == snapshotId) { selected = null; selectedByUser = false }
+           val refreshed = withContext(Dispatchers.IO) {
+            val remote = manager.readHomeHistory(syncAccess.store(manager.config, manager.adapter.id, secret), fullHistory = true)
+            Triple(manager.history(), manager.syncHistory(remote), manager.retryablePendingSourceAvailable())
+           }
+           if (!current()) return@launch
+           history = refreshed.first; graphHistory = refreshed.second
+           remoteTips = setOfNotNull(refreshed.second.simple?.latest)
+           remoteInspectionReady = true; localHistoryVerified = true
+           pendingUploadSourceAvailable = refreshed.third
+           reconcileHomeSelection()
+           status = if (desktopDeleteChangesTarget(oldDefault, refreshed.second.defaultSnapshot, deletedExplicitSelection))
+            pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETED_DEFAULT_CHANGED.text()
+           else pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETED.text()
+          } catch (e: CancellationException) { throw e }
+          catch (e: Exception) {
+           if (current()) {
+            if (committed || e is SaveDeletionUnconfirmedException) {
+             graphHistory = null; history = emptyList(); remoteInspectionReady = false
+             if (committed && selected == snapshotId) { selected = null; selectedByUser = false }
+            }
+            status = if (committed) pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETED.text() + "\n" +
+             pdsync.i18n.SharedMessages.READ_FAILED.text() + " " + pdsync.i18n.SharedMessages.REFRESH.text()
+            else if (e is SaveDeletionUnconfirmedException) pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETE_UNCONFIRMED.text()
+            else pdsync.i18n.SharedMessages.CLOUD_SAVE_DELETE_FAILED.text()
+            authenticationFailed(e)
+           }
+          } finally { busy = false }
+         }
+        }
         override fun upload() {
          if (!homeState().uploadEnabled) return
          if (!connected) openConnection(if (config == null) SettingsMode.FULL else SettingsMode.UNLOCK)

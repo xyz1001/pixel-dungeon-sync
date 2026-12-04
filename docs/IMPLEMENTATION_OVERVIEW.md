@@ -102,15 +102,17 @@ flowchart LR
 最新同步协议采用 **Simple Content-Hash** 模型（[`SimpleSaveSync.kt`](../core/src/main/kotlin/pdsync/SimpleSaveSync.kt)、[`DesktopSimpleSession`](../core/src/main/kotlin/pdsync/DesktopSimpleSession.kt)）：
 
 - **远端存储结构**：
-  - `<packageName>/saves/<hashId>.zip`：不可变内容寻址存档 ZIP 对象。
-  - `<packageName>/saves/<hashId>.json`：对应的 `SaveNode` JSON 元数据。自动备份创建新节点时记录 `automaticBackup: true`，仅用于历史界面；缺少该字段时不显示标记。复用已有节点时不更改其备份来源。
+  - `<packageName>/saves/<hashId>.zip`：按记录 ID 存储的不可变存档 ZIP 对象。
+  - `<packageName>/saves/<hashId>.json`：对应的 `SaveNode` JSON 元数据。通常记录 ID 就是内容摘要；重新上传删除过的内容时，新记录 ID 由内容摘要 `contentHash` 和重传代次 `generation` 派生。恢复时仍校验实际内容摘要。自动备份创建新节点时记录 `automaticBackup: true`，复用已有节点时不更改其备份来源。
   - `<packageName>/latest`：纯文本可变指针，记录当前远端最新的 `hashId`。
+  - `<packageName>/saves/<hashId>.deleted.json`：记录被删存档及其原父节点。读取历史时，直接后继跳过被删节点，接到其有效父节点；若 `latest` 指向已删节点，沿同一规则回退，没有父节点时云端历史为空。
 - **并发控制与冲突判定**：
   - 对象与节点均通过 `If-None-Match: *` 创建；若远端已存在相同 `hashId`（`412 Precondition Failed`），直接复用原有内容与节点（保留原始 `parentId`，防止成环）。
   - 上传前比对本地 `baseline` 与远端 `latest`：
-    - 若 `id == latest`，无需重复上传，直接对齐本地 `baseline` 后返回 `SaveUploadResult.Complete(node, uploaded = false)`。
+    - 若本地存档与云端最新记录的内容摘要相同，无需重复上传，直接将本地 `baseline` 对齐到最新记录 ID。
     - 若 `parent != latest` 且 `latest != null` 且未显式确认覆盖（`confirmedLatest != latest`），返回 `SaveUploadResult.Conflict(localHash, latest)`。
    - **有序写入**：按 `createObject(id, zip)` → `createNode(node)` → `setLatest(id)` 顺序提交，全部成功后更新本地 `baseline`。
+- **删除**：一次写入删除记录即完成逻辑摘链，不改原始节点、ZIP 或本机游戏文件。手动上传和自动备份都可重新发布相同内容，但不会恢复旧记录或重新接回旧链。若本地基线指向被删存档，同步时按同一规则解析其父节点。
 
 ### 3.3 本地一致性、锁与安全保护算法
 - **目录锁与原子写入 (`SafePaths`)**：按存档根目录哈希在 `locks/<hash>.lock` 下获取 `FileChannel.tryLock()`；写文件一律采用临时文件 + `FileChannel.force(true)` + `ATOMIC_MOVE`。

@@ -10,7 +10,25 @@ import kotlinx.serialization.decodeFromString
 
 /** Full-tree nodes use a distinct digest domain; an absent flag identifies a legacy archive. */
 @Serializable data class SaveNode(val hashId:String,val parentId:String?,val name:String,val operation:CommitOperationMetadata?=null,val fullTree:Boolean=false,
- val automaticBackup:Boolean=false)
+ val automaticBackup:Boolean=false,val contentHash:String?=null,val generation:Int=0) {
+ val contentId:String get()=contentHash ?: hashId
+}
+
+private fun saveRecordId(contentId:String,generation:Int):String {
+ require(validContentHashId(contentId) && generation in 0..MAX_COMMITS)
+ return if(generation==0) contentId else
+  hash(("pdsync:republished-save:v1:$contentId:$generation").encodeToByteArray())
+}
+
+private fun validateSaveIdentity(node:SaveNode) {
+ require(validContentHashId(node.hashId) && validContentHashId(node.contentId))
+ require(node.generation in 0..MAX_COMMITS)
+ require(if(node.generation==0) node.contentHash==null else node.contentHash!=null)
+ require(node.hashId==saveRecordId(node.contentId,node.generation))
+}
+
+@Serializable data class SaveDeletion(val target:String,val parent:String?)
+class SaveDeletionUnconfirmedException(cause:Throwable?=null):java.io.IOException("Save deletion could not be confirmed",cause)
 
 /** Retain only the published node and its already-known, acyclic ancestors. */
 internal fun knownAncestorChain(published:SaveNode,knownNodes:List<SaveNode>):List<SaveNode> {
@@ -27,6 +45,8 @@ internal fun knownAncestorChain(published:SaveNode,knownNodes:List<SaveNode>):Li
 interface SimpleSaveStore {
  fun latest():String?
  fun node(hashId:String):SaveNode?
+ fun deletion(id:String):SaveDeletion? = null
+ fun markDeleted(deletion:SaveDeletion) { error("Deletion is unsupported") }
  /** False means the content-addressed file already exists; never overwrite it. */
  fun createObject(hashId:String,bytes:ByteArray):Boolean
  fun createNode(node:SaveNode):Boolean
@@ -51,25 +71,42 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
              checkCanceled:()->Unit={},automaticBackup:Boolean=false):SaveUploadResult {
   checkAccess();checkCanceled()
   val snapshot=capture()
-   val id=if(snapshot.fullTree) WholeSaveTree.contentId(snapshot.files) else contentSha256(snapshot.files)
-  val parent=baseline()
-  val latest=store.latest()?.also {require(validContentHashId(it))}
-  if(id==latest) {
-    val node=requireNotNull(store.node(id)) {"Current save metadata is missing"}
-    require(node.hashId==id && node.fullTree==snapshot.fullTree)
-   saveBaseline(id)
-   return SaveUploadResult.Complete(node,false)
-  }
-  if(parent!=latest && latest!=null && confirmedLatest!=latest)
-   return SaveUploadResult.Conflict(id,latest)
-  checkCanceled()
-    val proposed=SaveNode(id,if(snapshot.fullTree && parent==null && confirmedLatest==latest) latest else parent,snapshot.name,operation()?.validated(),snapshot.fullTree,automaticBackup)
-  store.createObject(id,snapshot.zip)
-  checkCanceled()
-   val node=if(store.createNode(proposed))proposed else
-   requireNotNull(store.node(id)) {"Existing save metadata is missing"}
-  // Reusing an older content node preserves its original parent, preventing a cycle.
-   require(node.hashId==id && node.fullTree==snapshot.fullTree)
+    val contentId=if(snapshot.fullTree) WholeSaveTree.contentId(snapshot.files) else contentSha256(snapshot.files)
+    val view=SimpleSaveProtocol.View(store)
+    val parent=view.resolve(baseline())
+    val latest=view.resolve(store.latest())
+    var generation=0
+    var id=saveRecordId(contentId,generation)
+    while(view.deletion(id)!=null) {
+     require(generation<MAX_COMMITS) { "Too many deleted save identities" }
+     id=saveRecordId(contentId,++generation)
+    }
+   if(latest!=null && (id==latest || generation>0)) {
+      val node=requireNotNull(view.node(latest)) {"Current save metadata is missing"}
+     if(node.contentId==contentId && node.fullTree==snapshot.fullTree) {
+    saveBaseline(latest)
+    return SaveUploadResult.Complete(node,false)
+     }
+     require(id!=latest) { "Existing save metadata has different content" }
+   }
+   if(parent!=latest && latest!=null && confirmedLatest!=latest)
+    return SaveUploadResult.Conflict(contentId,latest)
+   checkCanceled()
+     val proposedParent=if(snapshot.fullTree && parent==null && confirmedLatest==latest) latest else parent
+     val node=if(proposedParent==id) {
+      // The baseline already identifies this record: reuse its existing immutable ancestry.
+      requireNotNull(view.node(id)) {"Existing save metadata is missing or deleted"}
+     } else {
+     val proposed=SaveNode(id,proposedParent,snapshot.name,operation()?.validated(),snapshot.fullTree,automaticBackup,
+      if(generation==0) null else contentId,generation)
+   store.createObject(id,snapshot.zip)
+   checkCanceled()
+    if(store.createNode(proposed))proposed else
+     requireNotNull(view.node(id)) {"Existing save metadata is missing or deleted"}
+     }
+   // Reusing an older content node preserves its original parent, preventing a cycle.
+    validateSaveIdentity(node)
+    require(node.hashId==id && node.contentId==contentId && node.fullTree==snapshot.fullTree)
   checkCanceled();store.setLatest(id)
   saveBaseline(id)
   return SaveUploadResult.Complete(node,true)
@@ -81,8 +118,11 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
  }
  companion object {
   fun encode(node:SaveNode):ByteArray = json.encodeToString(node).encodeToByteArray()
+  fun encodeDeletion(value:SaveDeletion):ByteArray = json.encodeToString(value).encodeToByteArray()
+  fun decodeDeletion(bytes:ByteArray):SaveDeletion = json.decodeFromString(bytes.decodeToString())
   fun decode(bytes:ByteArray):SaveNode = json.decodeFromString<SaveNode>(bytes.decodeToString()).also {
-   require(validContentHashId(it.hashId) && (it.parentId==null || validContentHashId(it.parentId)))
+   validateSaveIdentity(it)
+   require(it.parentId==null || validContentHashId(it.parentId))
     require(it.hashId!=it.parentId)
     it.operation?.validated()
   }
@@ -91,23 +131,88 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
 
 /** Common protocol operations. Platform adapters own file access, not cloud semantics. */
 object SimpleSaveProtocol {
+ internal class View(val store:SimpleSaveStore,known:List<SaveNode> = emptyList()) {
+  private val deletions=mutableMapOf<String,SaveDeletion?>()
+  private val nodes=known.associateByTo(mutableMapOf<String,SaveNode?>()) {it.hashId}
+  fun deletion(id:String):SaveDeletion? {
+   if(deletions.containsKey(id))return deletions[id]
+   require(validContentHashId(id))
+   val result=store.deletion(id)?.also {
+    require(it.target==id && (it.parent==null || validContentHashId(it.parent)) && it.parent!=id)
+   }
+   deletions[id]=result
+   return result
+  }
+  fun resolve(id:String?):String? {
+   var current=id;val seen=hashSetOf<String>()
+   while(current!=null) {
+    require(seen.add(current) && seen.size<=MAX_COMMITS) { "Cyclic deletion redirect" }
+    val deleted=deletion(current) ?: return current
+    current=deleted.parent
+   }
+   return null
+  }
+  fun rawNode(id:String):SaveNode? {
+   if(!nodes.containsKey(id))nodes[id]=store.node(id)
+    return nodes[id]?.also {require(it.hashId==id);validateSaveIdentity(it)}
+  }
+  fun node(id:String):SaveNode? {
+   if(deletion(id)!=null)return null
+   val raw=rawNode(id) ?: return null
+   return raw.copy(parentId=resolve(raw.parentId))
+  }
+ }
+ fun resolve(store:SimpleSaveStore,id:String?):String? = View(store).resolve(id)
+ fun latest(store:SimpleSaveStore):String? = View(store).resolve(store.latest())
+ fun node(store:SimpleSaveStore,id:String):SaveNode? = View(store).node(id)
+ fun delete(store:SimpleSaveStore,id:String) {
+  require(validContentHashId(id))
+  val view=View(store)
+  if(view.deletion(id)!=null)return
+  var current=view.resolve(store.latest())
+  val seen=hashSetOf<String>()
+  var target:SaveNode?=null
+  while(current!=null) {
+   require(seen.add(current) && seen.size<=MAX_COMMITS)
+   val n=requireNotNull(view.node(current)) { "Save metadata is missing" }
+   if(current==id) {target=n;break}
+   current=n.parentId
+  }
+  require(target!=null) { "Save is not in the current history" }
+  // Preserve the raw parent, so later deletions are resolved dynamically.
+  val raw=requireNotNull(view.rawNode(id))
+  val record=SaveDeletion(id,raw.parentId)
+  try {
+   store.markDeleted(record)
+  } catch(e:java.io.IOException) {
+   if(e is WebDavException && (e.statusCode in 400..499 || e.statusCode==507))throw e
+   if(interrupted(e))throw e
+   val observed=try {store.deletion(id)} catch(read:java.io.IOException) {
+    if(interrupted(read))throw read
+    throw SaveDeletionUnconfirmedException(e)
+   }
+   if(observed!=record)throw SaveDeletionUnconfirmedException(e)
+  }
+ }
+ private fun interrupted(e:java.io.IOException):Boolean =
+  Thread.currentThread().isInterrupted || (e is java.io.InterruptedIOException && e !is java.net.SocketTimeoutException)
  fun history(store:SimpleSaveStore,latest:String?,known:List<SaveNode> = emptyList()):List<SaveNode> {
-  val result=mutableListOf<SaveNode>();val seen=hashSetOf<String>();var next=latest
-  val available=known.associateBy {it.hashId}
+  val view=View(store,known)
+  val result=mutableListOf<SaveNode>();val seen=hashSetOf<String>();var next=view.resolve(latest)
   while(next!=null) {
    require(seen.add(next) && seen.size<=MAX_COMMITS)
-   val node=available[next] ?: requireNotNull(store.node(next)){"Save metadata is missing"}
+   val node=requireNotNull(view.node(next)){"Save metadata is missing"}
    require(node.hashId==next)
    result+=node;next=node.parentId
   }
   return result
  }
 
- fun kind(files:Map<String,String>,baseline:String?,latest:String?,fullTree:Boolean=false):String {
+  fun kind(files:Map<String,String>,baseline:String?,latest:String?,fullTree:Boolean=false,latestContentId:String?=latest):String {
    val id=if(fullTree) {
-    WholeSaveTree.contentId(files).takeIf { files.isNotEmpty() || it==latest || it==baseline }
+     WholeSaveTree.contentId(files).takeIf { files.isNotEmpty() || it==latestContentId || it==baseline }
    } else files.takeIf {it.isNotEmpty()}?.let(::contentSha256)
-  return when {id==null && latest==null->"BOTH_EMPTY";id==null->"REMOTE_ONLY";latest==null->"LOCAL_ONLY";id==latest->"IDENTICAL";baseline==latest->"DIFFERENT";else->"BRANCHED"}
+   return when {id==null && latest==null->"BOTH_EMPTY";id==null->"REMOTE_ONLY";latest==null->"LOCAL_ONLY";id==latestContentId->"IDENTICAL";baseline==latest->"DIFFERENT";else->"BRANCHED"}
  }
 
  /** Decode once, retaining the input/path/size boundary for both desktop and Root restore. */

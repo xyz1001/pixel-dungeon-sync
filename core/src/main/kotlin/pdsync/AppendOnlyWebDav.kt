@@ -286,15 +286,23 @@ class AppendOnlyWebDav(
    require(validContentHashId(id))
    return collection.newBuilder().addPathSegment("saves").addPathSegment("$id.$extension").build()
   }
-  override fun latest():String?=get(fileUrl("latest"),64)?.decodeToString()?.also {require(validContentHashId(it))}
-  override fun node(hashId:String):SaveNode?=get(saveUrl(hashId,"json"),MAX_MANIFEST_BYTES)?.let(SimpleSaveSync::decode)?.also {require(it.hashId==hashId)}
+   override fun latest():String?=get(fileUrl("latest"),64)?.decodeToString()?.also {require(validContentHashId(it))}
+   override fun node(hashId:String):SaveNode?=get(saveUrl(hashId,"json"),MAX_MANIFEST_BYTES)?.let(SimpleSaveSync::decode)?.also {require(it.hashId==hashId)}
+   override fun deletion(id:String):SaveDeletion?=get(saveUrl(id,"deleted.json"),MAX_MANIFEST_BYTES)?.let(SimpleSaveSync::decodeDeletion)?.also {
+    require(it.target==id && (it.parent==null || validContentHashId(it.parent)) && it.parent!=id)
+   }
   private fun create(url:HttpUrl,bytes:ByteArray,limit:Int,type:String):Boolean = try {
    put(url,bytes,limit,type);true
   } catch(error:WebDavException) {
    if(error.statusCode==412)false else throw error
   }
   override fun createObject(hashId:String,bytes:ByteArray)=create(saveUrl(hashId,"zip"),bytes,MAX_SNAPSHOT_BYTES,"application/zip")
-  override fun createNode(node:SaveNode)=create(saveUrl(node.hashId,"json"),SimpleSaveSync.encode(node),MAX_MANIFEST_BYTES,"application/json")
+   override fun createNode(node:SaveNode)=create(saveUrl(node.hashId,"json"),SimpleSaveSync.encode(node),MAX_MANIFEST_BYTES,"application/json")
+   override fun markDeleted(deletion:SaveDeletion) {
+    require(validContentHashId(deletion.target) && (deletion.parent==null || validContentHashId(deletion.parent)) && deletion.parent!=deletion.target)
+    if(!create(saveUrl(deletion.target,"deleted.json"),SimpleSaveSync.encodeDeletion(deletion),MAX_MANIFEST_BYTES,"application/json"))
+     require(this.deletion(deletion.target)==deletion) { "Conflicting deletion record" }
+   }
   override fun setLatest(hashId:String) {
    require(validContentHashId(hashId))
    execute(request(fileUrl("latest")).put(hashId.toByteArray().toRequestBody("text/plain".toMediaType())).build(),writeClient) {response ->
