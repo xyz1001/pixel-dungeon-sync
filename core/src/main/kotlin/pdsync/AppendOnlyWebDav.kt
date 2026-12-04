@@ -296,7 +296,8 @@ class AppendOnlyWebDav(
   } catch(error:WebDavException) {
    if(error.statusCode==412)false else throw error
   }
-  override fun createObject(hashId:String,bytes:ByteArray)=create(saveUrl(hashId,"zip"),bytes,MAX_SNAPSHOT_BYTES,"application/zip")
+   override fun createObject(hashId:String,bytes:ByteArray)=create(saveUrl(hashId,"zip"),bytes,MAX_SNAPSHOT_BYTES,"application/zip")
+   override fun deleteObject(hashId:String)=deleteFile(saveUrl(hashId,"zip"))
    override fun createNode(node:SaveNode)=create(saveUrl(node.hashId,"json"),SimpleSaveSync.encode(node),MAX_MANIFEST_BYTES,"application/json")
    override fun markDeleted(deletion:SaveDeletion) {
     require(validContentHashId(deletion.target) && (deletion.parent==null || validContentHashId(deletion.parent)) && deletion.parent!=deletion.target)

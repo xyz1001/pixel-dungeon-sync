@@ -110,7 +110,7 @@ class DesktopSimpleSession(config:AppConfig,stateRoot:Path,
    is SaveUploadResult.Conflict -> {latest=result.latest;AppendPushResult.Diverged(conflict(files,result.latest))}
    is SaveUploadResult.Complete -> {
      latest=result.node.hashId;acceptedFiles=files;effectiveBaseline=EffectiveBaseline(result.node.hashId,result.node.hashId)
-     nodes=knownAncestorChain(result.node,nodes)
+     nodes=result.knownHistory(nodes)
     AppendPushResult.Success(commit(result.node,files),false,reused=!result.uploaded)
    }
   }

@@ -38,7 +38,7 @@ Whether you are crawling depths on your Android phone during a commute or contin
 - 🛡️ **Robust Anti-Loss & Disaster Recovery**:
   - **Automatic Local Backups**: Takes an isolated backup of your existing local save before applying cloud restores.
   - **Explicit Conflict Resolution**: Clear comparison dialogs when two devices diverge—never silently overwriting your hard-earned run.
-  - **Append-Only History Tree**: Tracks sync checkpoints clearly for auditing and error recovery.
+  - **Cloud Save History**: Keeps the three newest automatic backups. Creating a manual backup removes the consecutive automatic backups immediately before it without deleting any manual backups.
 - 📱 **Flexible Android Integration**:
   - **Non-Root Mode (Embedded Save Bridge)**: No rooting required! Follow the simple wizard to patch the game APK.
   - **Root Mode**: Direct, native access for rooted devices without needing APK repacking.

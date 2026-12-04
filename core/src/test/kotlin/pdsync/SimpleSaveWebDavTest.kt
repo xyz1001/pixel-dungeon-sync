@@ -69,15 +69,29 @@ class SimpleSaveWebDavTest {
     assertEquals(5,server.requestCount)
   }
  }
- @Test fun failedLatestIsNotAutomaticallyReplayed() {
+  @Test fun failedLatestIsNotAutomaticallyReplayed() {
   MockWebServer().use {server->
    server.start();server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After","0"))
    val store=AppendOnlyWebDav(server.url("/").toString(),"game","profile","user","test").simpleStore()
    assertFailsWith<WebDavException>{store.setLatest("a".repeat(64))}
    assertEquals(1,server.requestCount)
+   }
   }
- }
- @Test fun deletionSidecarPublishesEffectiveParent() {
+  @Test fun archiveRemovalUsesIdempotentDeleteOnZipOnly() {
+   MockWebServer().use { server ->
+    val store=AppendOnlyWebDav(server.url("/").toString(),"game","profile","user","test").simpleStore()
+    val id="a".repeat(64)
+    for(status in listOf(204,404)) {
+     server.enqueue(MockResponse().setResponseCode(status))
+     store.deleteObject(id)
+     val request=server.next()
+     assertEquals("DELETE",request.method)
+     assertEquals("/game/profile/saves/$id.zip",request.path)
+    }
+    assertEquals(2,server.requestCount)
+   }
+  }
+  @Test fun deletionSidecarPublishesEffectiveParent() {
   MockWebServer().use {server ->
    server.start()
    val a="a".repeat(64);val b="b".repeat(64);val c="c".repeat(64)

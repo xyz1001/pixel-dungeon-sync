@@ -261,7 +261,7 @@ class SimpleAndroidFacadeTest {
    assertFalse(accepted.isConflict);assertEquals(old,store.nodes.getValue(requireNotNull(accepted.snapshotId)).parentId);assertTrue(store.nodes.containsKey(old))
     assertEquals(listOf(accepted.snapshotId,old),b.historyPresentation(requireNotNull(accepted.refreshedInspection)).simple!!.nodes.map {it.hashId})
  }
- @Test fun overwriteReceiptExcludesReplacedBranchWithoutReadingHistory() {
+  @Test fun overwriteReceiptExcludesReplacedBranchWithoutReadingFullHistory() {
   val store=Store();val bridge=Bridge();val facade=facade(bridge,store)
   val a=facade.upload(facade.inspectHome())
   bridge.content=files(2).toMutableMap();val b=facade.upload(facade.inspectHome())
@@ -273,7 +273,7 @@ class SimpleAndroidFacadeTest {
   val e=facade.overwriteCloudSuccessors(view,requireNotNull(c.snapshotId))
   assertEquals(b.snapshotId,store.nodes.getValue(requireNotNull(e.snapshotId)).parentId)
   assertEquals(listOf(e.snapshotId),facade.historyPresentation(requireNotNull(e.refreshedInspection)).simple!!.nodes.map {it.hashId})
-  assertEquals(listOf("GET latest","PUT zip","PUT metadata","PUT latest"),store.calls)
+   assertEquals(listOf("GET latest","PUT zip","PUT metadata","PUT latest","GET metadata"),store.calls)
   assertTrue(store.nodes.containsKey(c.snapshotId));assertTrue(store.objects.containsKey(c.snapshotId))
   assertEquals(listOf(e.snapshotId,b.snapshotId,a.snapshotId),facade.historyPresentation(facade.inspectHomeHistory()).simple!!.nodes.map {it.hashId})
  }

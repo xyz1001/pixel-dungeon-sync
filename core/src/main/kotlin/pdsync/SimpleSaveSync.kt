@@ -49,6 +49,8 @@ interface SimpleSaveStore {
  fun markDeleted(deletion:SaveDeletion) { error("Deletion is unsupported") }
  /** False means the content-addressed file already exists; never overwrite it. */
  fun createObject(hashId:String,bytes:ByteArray):Boolean
+ /** Reclaim a tombstoned archive; removing an already absent archive succeeds. */
+ fun deleteObject(hashId:String) {}
  fun createNode(node:SaveNode):Boolean
  fun setLatest(hashId:String)
  fun objectBytes(hashId:String):ByteArray
@@ -57,11 +59,26 @@ interface SimpleSaveStore {
 
 data class SaveUpload(val files:Map<String,String>,val zip:ByteArray,val name:String,val fullTree:Boolean=false)
 sealed interface SaveUploadResult {
- data class Complete(val node:SaveNode,val uploaded:Boolean):SaveUploadResult
+ data class Complete(val node:SaveNode,val uploaded:Boolean,val redirects:Map<String,String?> = emptyMap()):SaveUploadResult {
+  fun knownHistory(known:List<SaveNode>):List<SaveNode> {
+   fun effective(node:SaveNode):SaveNode {
+    var parent=node.parentId
+    val seen=hashSetOf<String>()
+    while(parent!=null && redirects.containsKey(parent)) {
+     require(seen.add(parent) && seen.size<=MAX_COMMITS)
+     parent=redirects[parent]
+    }
+    return node.copy(parentId=parent)
+   }
+   return knownAncestorChain(effective(node),known.filterNot { redirects.containsKey(it.hashId) }.map(::effective))
+  }
+ }
  data class Conflict(val localHash:String,val latest:String):SaveUploadResult
 }
 
-/** One snapshot, one latest read, three ordered writes. No local save archive or verification markers. */
+private const val MAX_AUTOMATIC_BACKUPS = 3
+
+/** Publish a single snapshot with ordered writes, then apply retention to the active ancestry. */
 class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:Path,
                      private val operation:()->CommitOperationMetadata? = {null}) {
  fun baseline():String? = if(Files.exists(baselineFile))
@@ -85,7 +102,8 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
       val node=requireNotNull(view.node(latest)) {"Current save metadata is missing"}
      if(node.contentId==contentId && node.fullTree==snapshot.fullTree) {
     saveBaseline(latest)
-    return SaveUploadResult.Complete(node,false)
+     return if(automaticBackup) complete(view,node,false,true,checkCanceled)
+      else SaveUploadResult.Complete(node,false)
      }
      require(id!=latest) { "Existing save metadata has different content" }
    }
@@ -109,8 +127,46 @@ class SimpleSaveSync(private val store:SimpleSaveStore,private val baselineFile:
     require(node.hashId==id && node.contentId==contentId && node.fullTree==snapshot.fullTree)
   checkCanceled();store.setLatest(id)
   saveBaseline(id)
-  return SaveUploadResult.Complete(node,true)
- }
+   return complete(view,node,true,automaticBackup,checkCanceled)
+  }
+  private fun complete(view:SimpleSaveProtocol.View,node:SaveNode,uploaded:Boolean,automatic:Boolean,
+                       checkCanceled:()->Unit):SaveUploadResult.Complete {
+   // A reused automatic record is not a new manual anchor.
+   if(!automatic && (!uploaded || node.automaticBackup)) return SaveUploadResult.Complete(node,uploaded)
+   val chain=mutableListOf<SaveNode>()
+   val seen=hashSetOf(node.hashId)
+   var next=node.parentId
+   while(next!=null) {
+    checkCanceled()
+    val id=view.resolve(next) ?: break
+    require(seen.add(id) && seen.size<=MAX_COMMITS) { "Cyclic save ancestry" }
+    val ancestor=requireNotNull(view.node(id)) { "Save metadata is missing" }
+    chain+=ancestor
+    if(!automatic && !ancestor.automaticBackup) break
+    next=ancestor.parentId
+   }
+   var retainedAutomatic=if(node.automaticBackup) 1 else 0
+   val victims=mutableSetOf<String>()
+   for(ancestor in chain) {
+    if(ancestor.automaticBackup) {
+     retainedAutomatic++
+     if(!automatic || retainedAutomatic>MAX_AUTOMATIC_BACKUPS) victims+=ancestor.hashId
+    }
+   }
+   val redirects=linkedMapOf<String,String?>()
+   for(ancestor in chain.asReversed()) {
+    if(ancestor.hashId !in victims) continue
+    checkCanceled()
+    val parent=ancestor.parentId?.let { if(redirects.containsKey(it)) redirects[it] else it }
+    val deletion=SaveDeletion(ancestor.hashId,parent)
+    SimpleSaveProtocol.confirmDeletion(store,deletion)
+    redirects[ancestor.hashId]=parent
+    checkCanceled()
+    store.deleteObject(ancestor.hashId)
+   }
+   val parent=node.parentId?.let { if(redirects.containsKey(it)) redirects[it] else it }
+   return SaveUploadResult.Complete(node.copy(parentId=parent),uploaded,redirects)
+  }
  fun acceptBaseline(id:String) {require(validContentHashId(id));saveBaseline(id)}
  private fun saveBaseline(id:String) {
   Files.createDirectories(baselineFile.parent)
@@ -182,12 +238,15 @@ object SimpleSaveProtocol {
   // Preserve the raw parent, so later deletions are resolved dynamically.
   val raw=requireNotNull(view.rawNode(id))
   val record=SaveDeletion(id,raw.parentId)
-  try {
+   confirmDeletion(store,record)
+  }
+  internal fun confirmDeletion(store:SimpleSaveStore,record:SaveDeletion) {
+   try {
    store.markDeleted(record)
   } catch(e:java.io.IOException) {
    if(e is WebDavException && (e.statusCode in 400..499 || e.statusCode==507))throw e
    if(interrupted(e))throw e
-   val observed=try {store.deletion(id)} catch(read:java.io.IOException) {
+    val observed=try {store.deletion(record.target)} catch(read:java.io.IOException) {
     if(interrupted(read))throw read
     throw SaveDeletionUnconfirmedException(e)
    }

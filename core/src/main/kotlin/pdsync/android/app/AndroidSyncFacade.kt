@@ -234,7 +234,7 @@ class AndroidSyncFacade internal constructor(
     }
     is SaveUploadResult.Complete -> {
      // The receipt may only retain known ancestors of the published node, not the replaced tip.
-      val nodes=knownAncestorChain(result.node,inspection?.simpleObservation?.nodes.orEmpty())
+      val nodes=result.knownHistory(inspection?.simpleObservation?.nodes.orEmpty())
      val view=simpleInspection(files,result.node.hashId,nodes,summary)
      OperationResult(if(result.uploaded)CoreMessages.ANDROID_SNAPSHOT_UPLOADED_AND_VERIFIED.text() else CoreMessages.ANDROID_NO_CHANGED_LOCAL_SNAPSHOT_NEEDS_UPLOADING.text(),false,false,result.node.hashId,view,true)
     }
