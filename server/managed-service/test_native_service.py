@@ -52,7 +52,7 @@ class NativeServiceTests(unittest.TestCase):
         self.ledger.assert_native_migration_ready()
         self.assertEqual(200, self.account()[0])
         initial = self.entitlement()
-        self.assertEqual(self.now + TRIAL_MS, initial['expires_ms'])
+        self.assertEqual(extend_ms(self.now + TRIAL_MS, 'calendar_year', 0), initial['expires_ms'])
         self.assertEqual(self.now, initial['server_time_ms'])
         remote = self.upstream.accounts['alice']
         self.assertEqual(initial['expires_ms'], remote['expiration_date'])
@@ -61,6 +61,9 @@ class NativeServiceTests(unittest.TestCase):
         original_id = remote['id']
         self.assertEqual(204, self.gate('GET'))
         self.assertEqual(204, self.gate('PUT'))
+        self.now += TRIAL_MS + 1
+        self.assertEqual(200, self.account('login')[0])
+        self.assertEqual(initial['expires_ms'], self.entitlement()['expires_ms'])
         self.now = initial['expires_ms'] + 1  # Native SFTPGo compares expiry < now.
         for method in ('GET', 'HEAD', 'PROPFIND', 'PUT', 'MKCOL', 'DELETE', 'MOVE'):
             self.assertEqual(401, self.gate(method))
@@ -88,6 +91,7 @@ class NativeServiceTests(unittest.TestCase):
         self.upstream.drop_create_response_once = True
         self.assertEqual(503, self.account()[0])
         original = self.upstream.accounts['alice']['expiration_date']
+        self.assertEqual(extend_ms(self.upstream.created_at_ms + TRIAL_MS, 'calendar_year', 0), original)
         self.now += 60000
         self.stop_server()
         self.ledger = ManagedLedger(self.path, accounts=self.client, enabled=True,
@@ -113,12 +117,13 @@ class NativeServiceTests(unittest.TestCase):
         with self.ledger.journal.connect() as db:
             trial = db.execute("SELECT created_ms,expires_ms FROM registration_trials WHERE owner='alice'").fetchone()
         self.assertEqual(self.upstream.created_at_ms, trial['created_ms'])
-        self.assertEqual(original, trial['expires_ms'])
+        self.assertEqual(self.upstream.created_at_ms + TRIAL_MS, trial['expires_ms'])
         self.assertEqual(result['target_ms'], self.entitlement()['expires_ms'])
         self.assertEqual(1, len(self.upstream.creates))
 
     def test_lost_expiry_put_response_does_not_add_another_year(self):
         self.assertEqual(200, self.account()[0])
+        self.now += TRIAL_MS + 1000
         self.upstream.drop_update_response_once = True
         first = self.renew()
         self.assertEqual('confirmed', first['status'])

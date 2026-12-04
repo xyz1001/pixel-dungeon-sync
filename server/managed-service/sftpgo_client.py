@@ -34,11 +34,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from registration_expiry import TRIAL_DURATION_MS, registration_expiry_ms
+
 
 MAX_JSON_BYTES = 1024 * 1024
 MAX_TOKEN_BYTES = 16 * 1024
 MAX_CREDENTIAL_FILE_BYTES = 4096
-TRIAL_DURATION_MS = 72 * 60 * 60 * 1000
 REGISTRATION_NAMESPACE = 'pixel-dungeon-sync.registration.v1'
 _USERNAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}')
 _NEW_USERNAME = re.compile(r'[a-z0-9]{3,32}')
@@ -526,12 +527,15 @@ class SftpgoClient:
             payload = self.template.payload(username, password, marker)
             if self.native_expiry_enabled:
                 now = self.clock()
-                if not _valid_integer(now, 1) or now > 2**63 - 1 - TRIAL_DURATION_MS:
+                if not _valid_integer(now, 1):
                     raise SftpgoError(503, 'INVALID_SERVER_CLOCK')
                 # Provisional finite deadline, never reset on recovery. The
                 # durable trial still uses original SFTPGo created_at. Clocks
                 # must be synchronized; the ledger owns final reconciliation.
-                payload['expiration_date'] = now + TRIAL_DURATION_MS
+                try:
+                    payload['expiration_date'] = registration_expiry_ms(now, operation_id)
+                except ValueError:
+                    raise SftpgoError(503, 'INVALID_SERVER_CLOCK') from None
             try:
                 created = self._admin('POST', '/api/v2/users', payload)
                 existing = self._account(created, username)

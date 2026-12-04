@@ -16,7 +16,8 @@ import time
 
 from feishu_renewals import AccountIdentity, FeishuRenewals
 from orders import OrderError, Orders, Principal
-from registration_trials import RegistrationProof, RegistrationTrials, TRIAL_MS
+from registration_trials import RegistrationProof, RegistrationTrials
+from registration_expiry import GRACE_REGISTRATION_PREFIX, account_expiry_ms, registration_expiry_ms
 from sftpgo_client import SftpgoError
 from write_gate import Decision, READ_METHODS, WRITE_METHODS
 
@@ -94,8 +95,15 @@ def _now(clock):
     return value
 
 
-def _confirmed_expiry(db, identity, *, native_expiry=False):
-    """The same DB snapshot must confirm binding, operation, and application.
+def _registration_expiry(created_ms, operation_id):
+    try:
+        return registration_expiry_ms(created_ms, operation_id)
+    except ValueError:
+        raise OrderError(503, 'INVALID_REGISTRATION_PROOF') from None
+
+
+def _confirmed_targets(db, identity, *, native_expiry=False):
+    """Return the confirmed grace trial and other targets in one DB snapshot.
 
     A desired target, a durable application awaiting confirmation, and any old
     username-only row are all insufficient. All joins include the exact target.
@@ -103,11 +111,14 @@ def _confirmed_expiry(db, identity, *, native_expiry=False):
     binding = db.execute('SELECT account_id FROM managed_account_bindings WHERE owner=?',
                          (identity.username,)).fetchone()
     if binding is None:
-        return None
+        return None, None
     if binding[0] != identity.account_id:
         raise OrderError(409, 'ACCOUNT_IDENTITY_CONFLICT')
     table = 'managed_native_applications' if native_expiry else 'managed_gate_applications'
-    return db.execute(f'''SELECT MAX(a.target_ms) FROM {table} a
+    return db.execute(f'''SELECT
+        MAX(CASE WHEN a.source='trial' AND substr(a.operation_id,1,?)=? THEN a.target_ms END),
+        MAX(CASE WHEN a.source<>'trial' OR substr(a.operation_id,1,?)<>? THEN a.target_ms END)
+        FROM {table} a
         WHERE a.owner=? AND a.account_id=? AND (
           (a.source='feishu' AND EXISTS(SELECT 1 FROM feishu_renewals f
             WHERE f.operation_id=a.operation_id AND f.owner=a.owner
@@ -122,7 +133,13 @@ def _confirmed_expiry(db, identity, *, native_expiry=False):
             WHERE r.operation_id=a.operation_id AND r.owner=a.owner
             AND r.expires_ms=a.target_ms AND r.state='confirmed'
             AND p.owner=a.owner AND p.account_id=a.account_id AND p.created_ms=r.created_ms))
-        )''', (identity.username, identity.account_id)).fetchone()[0]
+        )''', (len(GRACE_REGISTRATION_PREFIX), GRACE_REGISTRATION_PREFIX,
+               len(GRACE_REGISTRATION_PREFIX), GRACE_REGISTRATION_PREFIX,
+               identity.username, identity.account_id)).fetchone()
+
+
+def _max_expiry(*targets):
+    return max((value for value in targets if value is not None), default=None)
 
 
 class _Accounts:
@@ -170,7 +187,8 @@ class _Accounts:
                     if getattr(account, 'status', None) != 1:
                         raise OrderError(409, 'SFTPGO_ACCOUNT_DISABLED')
                     self.ledger._validate_native_trial_expiry(
-                        db, identity, created + TRIAL_MS, getattr(account, 'expiration_date_ms', None))
+                        db, identity, _registration_expiry(created, pending['operation_id']),
+                        getattr(account, 'expiration_date_ms', None))
                     db.execute('''UPDATE managed_registration_proofs SET account_id=?,created_ms=?
                         WHERE owner=? AND operation_id=?''',
                         (identity.account_id, created, username, pending['operation_id']))
@@ -264,16 +282,22 @@ class _NativeApplications(_LocalApplications):
         source, target = self.ledger._operation(db, identity, operation_id)
         if type(expires_at_ms) is not int or expires_at_ms != target or target <= 0:
             raise OrderError(409, 'ENTITLEMENT_TARGET_CONFLICT')
+        provider_target = target
+        if source == 'trial':
+            try:
+                provider_target = account_expiry_ms(target, operation_id)
+            except ValueError:
+                raise OrderError(503, 'INVALID_REGISTRATION_PROOF') from None
         try:
-            applied = self.ledger.accounts.ensure_account_expiry(identity, target)
+            applied = self.ledger.accounts.ensure_account_expiry(identity, provider_target)
             observed = self.ledger.accounts.observed_account_expiry(identity)
         except SftpgoError as error:
             raise OrderError(error.status, error.code) from None
-        if (type(applied) is not int or applied < target or
-                type(observed) is not int or observed < target):
+        if (type(applied) is not int or applied < provider_target or
+                type(observed) is not int or observed < provider_target):
             raise OrderError(503, 'NATIVE_EXPIRY_NOT_CONFIRMED')
         if source == 'trial':
-            self.ledger._validate_native_trial_expiry(db, identity, target, observed)
+            self.ledger._validate_native_trial_expiry(db, identity, provider_target, observed)
         self.ledger._write_native_application(db, identity, operation_id, source, target, observed)
 
     def ensure_account(self, identity, expires_at_ms, operation_id):
@@ -333,7 +357,8 @@ class _RegistrationAdapter:
             self.ledger._bind(db, identity)
             if self.ledger.native_expiry:
                 self.ledger._validate_native_trial_expiry(
-                    db, identity, created + TRIAL_MS, getattr(account, 'expiration_date_ms', None))
+                    db, identity, _registration_expiry(created, operation_id),
+                    getattr(account, 'expiration_date_ms', None))
             db.execute('UPDATE managed_registration_proofs SET account_id=?,created_ms=? WHERE operation_id=?',
                        (identity.account_id, created, operation_id))
         return RegistrationProof(owner, operation_id, created)
@@ -363,7 +388,7 @@ class _ManagedTrials(RegistrationTrials):
         with self.orders.transaction() as db:
             row = db.execute('SELECT * FROM registration_trials WHERE owner=?', (owner,)).fetchone()
             if row is None:
-                operation = 'registration_' + secrets.token_hex(16)
+                operation = GRACE_REGISTRATION_PREFIX + secrets.token_hex(16)
                 db.execute("INSERT INTO registration_trials(owner,operation_id,requested_ms,state) VALUES(?,?,?,'pending')",
                            (owner, operation, _now(self.managed.clock)))
                 db.execute('INSERT INTO managed_registration_proofs(operation_id,owner) VALUES(?,?)', (operation, owner))
@@ -388,7 +413,7 @@ class ManagedLedger:
     passwords. Returned account_id is an immutable instance/id/incarnation key.
     Native mode additionally needs ensure_account_expiry(identity,target_ms)
     and observed_account_expiry(identity), both returning actual milliseconds.
-    Its creation adapter must set a finite provisional 72-hour native expiry.
+    Its creation adapter must set a finite provisional native expiry.
     """
     def __init__(self, path, *, accounts, enabled=False, clock=None, native_expiry=False):
         if type(native_expiry) is not bool:
@@ -473,7 +498,7 @@ class ManagedLedger:
 
     def _validate_native_trial_expiry(self, db, identity, target, observed):
         # A provisional create expiry must not silently stretch the original
-        # 72-hour proof under clock skew. A legitimate frozen paid reservation
+        # registration proof under clock skew. A legitimate frozen paid reservation
         # can explain a higher remote value on a later registration retry.
         if type(observed) is not int or observed < 0:
             raise OrderError(503, 'NATIVE_EXPIRY_NOT_CONFIRMED')
@@ -614,7 +639,7 @@ class ManagedLedger:
         uri = Path(self.path).resolve().as_uri() + '?mode=ro'
         with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
             db.execute('BEGIN')
-            return _confirmed_expiry(db, identity, native_expiry=self.native_expiry)
+            return _max_expiry(*_confirmed_targets(db, identity, native_expiry=self.native_expiry))
 
     def entitlement(self, account):
         """Read-only status for an already authenticated provider account."""
@@ -622,11 +647,17 @@ class ManagedLedger:
         uri = Path(self.path).resolve().as_uri() + '?mode=ro'
         with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
             db.execute('BEGIN')
-            expiry = _confirmed_expiry(db, identity, native_expiry=self.native_expiry)
+            trial, other = _confirmed_targets(db, identity, native_expiry=self.native_expiry)
             managed = db.execute('SELECT 1 FROM managed_account_bindings WHERE owner=? AND account_id=?',
                                  (identity.username, identity.account_id)).fetchone() is not None
+        active_deadline = _max_expiry(trial, other)
+        try:
+            trial_account_expiry = None if trial is None else account_expiry_ms(trial, GRACE_REGISTRATION_PREFIX)
+        except ValueError:
+            raise OrderError(503, 'INVALID_REGISTRATION_PROOF') from None
+        expiry = _max_expiry(trial_account_expiry, other)
         now = _now(self.clock)
-        active = expiry is not None and expiry > now
+        active = active_deadline is not None and active_deadline > now
         if self.native_expiry:
             observed = getattr(account, 'expiration_date_ms', None)
             active = (active and getattr(account, 'status', None) == 1 and

@@ -19,6 +19,7 @@ import unittest
 from sftpgo_client import (AdminTokenProvider, MAX_JSON_BYTES, NewAccountTemplate,
                            REGISTRATION_NAMESPACE, RuntimeAdminCredentials,
                            SftpgoClient, SftpgoError, TRIAL_DURATION_MS)
+from orders import extend_ms
 
 
 def fixture_token(username, updated_at):
@@ -606,6 +607,19 @@ class NativeExpiryTests(unittest.TestCase):
         self.assertEqual(account, recovered)
         self.assertEqual(1, len(self.fixture.creates))
         self.assertEqual([], self.fixture.updates)
+
+    def test_native_grace_registration_provisional_deadline_and_retry(self):
+        operation = 'registration_grace_' + 'a' * 32
+        start = self.fixture.created_at_ms - 20
+        account = self.native_client(clock=lambda: start).create_or_recover(
+            'alice', self.fixture.user_password, operation)
+        expected = extend_ms(start + TRIAL_DURATION_MS, 'calendar_year', 0)
+        self.assertEqual(expected, account.expiration_date_ms)
+        self.assertEqual(expected, self.fixture.creates[0]['expiration_date'])
+        self.fixture.created_at_ms += 1000
+        recovered = self.native_client().create_or_recover('alice', self.fixture.user_password, operation)
+        self.assertEqual(account, recovered)
+        self.assertEqual(1, len(self.fixture.creates))
 
     def test_native_lost_create_response_does_not_reset_original_deadline(self):
         self.fixture.drop_create_response_once = True

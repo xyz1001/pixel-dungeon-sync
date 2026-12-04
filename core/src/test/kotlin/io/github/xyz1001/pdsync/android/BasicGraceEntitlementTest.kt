@@ -49,6 +49,18 @@ class BasicGraceEntitlementTest {
         assertEquals(service, result.expiresMs) // Callers never subtract a second time.
     }
 
+    @Test fun newRegistrationWithLoginGraceHasA72HourSyncTrial() {
+        val created = ms("2026-12-04T12:34:56.789Z")
+        val deadline = created + 72L * 60 * 60 * 1000
+        val stored = ms("2027-12-07T12:34:56.789Z")
+        for (now in listOf(created, deadline - 1)) {
+            val result = read(payload(stored, now, true))
+            assertEquals(deadline, result.expiresMs)
+            result.requireSyncAccess()
+        }
+        denied(read(payload(stored, deadline, true)), ManagedAccountClient.FailureKind.ACCOUNT_EXPIRED)
+    }
+
     @Test fun leapDayClampsToFebruary28AndKeepsTimeAndMilliseconds() {
         val raw = ms("2024-02-29T12:34:56.789Z")
         val service = ms("2023-02-28T12:34:56.789Z")

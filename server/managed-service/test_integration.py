@@ -93,14 +93,14 @@ class ManagedIntegrationTests(unittest.TestCase):
         self.assertEqual(123456, response['data']['quota_bytes'])
         self.assertNotIn('password', response['data'])
         original = self.entitlement()['expires_ms']
-        self.assertEqual(self.now + TRIAL_MS, original)
+        self.assertEqual(extend_ms(self.now + TRIAL_MS, 'calendar_year', 0), original)
         self.assertEqual(204, self.gate())
         self.now += 10000
         self.assertEqual(200, self.account('login')[0])
         self.assertEqual(200, self.account()[0])
         self.assertEqual(original, self.entitlement()['expires_ms'])
         self.assertEqual(1, len(self.upstream.creates))
-        self.now = original
+        self.now = self.upstream.created_at_ms + TRIAL_MS
         self.assertFalse(self.entitlement()['active'])
         for method in ('PUT', 'MKCOL', 'MOVE', 'DELETE', 'COPY', 'PROPPATCH', 'LOCK', 'UNLOCK'):
             self.assertEqual(403, self.gate(method))
@@ -125,7 +125,7 @@ class ManagedIntegrationTests(unittest.TestCase):
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.assertEqual(200, self.account()[0])
-        self.assertEqual(self.upstream.created_at_ms + TRIAL_MS, self.entitlement()['expires_ms'])
+        self.assertEqual(extend_ms(self.upstream.created_at_ms + TRIAL_MS, 'calendar_year', 0), self.entitlement()['expires_ms'])
         self.assertEqual(1, len(self.upstream.creates))
         self.assertEqual(204, self.gate())
 
@@ -179,7 +179,7 @@ class ManagedIntegrationTests(unittest.TestCase):
         self.now += 60000
         self.assertEqual(200, self.account()[0])
         self.assertEqual(1, len(self.upstream.creates))
-        self.assertEqual(self.upstream.created_at_ms + TRIAL_MS, self.entitlement()['expires_ms'])
+        self.assertEqual(extend_ms(self.upstream.created_at_ms + TRIAL_MS, 'calendar_year', 0), self.entitlement()['expires_ms'])
         self.assertEqual(204, self.gate())
 
     def test_bot_queue_grant_reply_failure_restart_and_duplicate(self):
@@ -202,12 +202,13 @@ class ManagedIntegrationTests(unittest.TestCase):
         self.assertTrue(worker.accept_sdk_event(event('om_first')))
         self.assertTrue(worker.process_one())
         first = extend_ms(self.now, 'calendar_year', 0)
-        self.assertEqual(first, self.entitlement()['expires_ms'])  # No remaining trial added.
+        trial = extend_ms(self.now + TRIAL_MS, 'calendar_year', 0)
+        self.assertEqual(trial, self.entitlement()['expires_ms'])
         self.assertTrue(worker.reply_one())
         worker = bot()
         self.assertTrue(worker.accept_sdk_event(event('om_first')))
         self.assertFalse(worker.process_one())
-        self.assertEqual(first, self.entitlement()['expires_ms'])
+        self.assertEqual(trial, self.entitlement()['expires_ms'])
         self.assertTrue(worker.accept_sdk_event(event('om_second')))
         self.assertTrue(worker.process_one())
         self.assertEqual(extend_ms(first, 'calendar_year', 0), self.entitlement()['expires_ms'])

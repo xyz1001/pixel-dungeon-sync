@@ -44,10 +44,11 @@ native `expiration_date`. The omitted/default-disabled setting retains the old
 upload-only gate solely for rolling migration. Do not remove that gate until the
 migration below succeeds. No second password database or expiry bypass is added.
 
-- New registrations start with a finite server-time deadline, then the durable
-  journal applies exactly the original SFTPGo `created_at + 72 hours`. Retries
-  keep the original account, operation and deadline. Both processes must share
-  the same trusted system clock (as with the service and container on one host).
+- New registrations start with a finite server-time deadline. The journal
+  records the 72-hour trial from SFTPGo's original `created_at`. SFTPGo's
+  account deadline also includes one UTC calendar year of login grace.
+  Retries retain the original account,
+  operation and deadline. Both processes must share the same trusted clock.
 - The existing Feishu message ID remains the idempotency key. The first donation
   starts one calendar year from processing time; a currently paid term extends
   by one calendar year. Trial time is never added to the paid base.
@@ -291,10 +292,14 @@ URLs or upstream data. Review proxy/SDK/service-manager logs for the same rule.
 Registration records a durable operation before creating one real SFTPGo user.
 The create request atomically saves the marker in `additional_info`; recovery
 requires that original marker and verification of the supplied current password.
-The exact account's original **SFTPGo `created_at` + 72 hours** becomes the trial
-expiry only after the local proof/application/journal commit. Repeating the same
-registration never resets the password, account creation time, trial or expiry.
-Crashes/lost responses are retried with that original operation.
+For newly reserved registrations the account deadline is the original SFTPGo
+`created_at` plus 72 hours, then one UTC calendar year. The entitlement endpoint
+returns the deadline including grace; official clients subtract one UTC calendar year
+before deciding whether to sync. The native provider (including direct DAV
+authentication) still uses the stored deadline, so the account can log in
+after the app trial ends. Repeating the same registration never resets the
+password, account creation time or deadline. Existing operations keep their
+original policy; crashes and lost responses are retried with the original operation.
 
 The Feishu bot still accepts only an exact username text event from the configured
 app, tenant, dedicated group and designated administrator, received through the

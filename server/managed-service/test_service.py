@@ -17,6 +17,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import service
 from ledger_gate import ManagedLedger
+from orders import extend_ms
 from runtime_config import ConfigurationError, PREREQUISITES, RuntimeConfig
 from sftpgo_client import SftpgoAccount, SftpgoError
 
@@ -219,13 +220,13 @@ class HttpTests(unittest.TestCase):
         status, _, payload = self.request(path='/api/account/entitlement', headers={'Authorization': basic()})
         self.assertEqual(200, status)
         self.assertEqual('managed_ledger', payload['data']['source'])
-        self.assertEqual(NOW + 72 * 3600_000, payload['data']['expires_ms'])
+        self.assertEqual(extend_ms(NOW + 72 * 3600_000, 'calendar_year', 0), payload['data']['expires_ms'])
         self.assertTrue(payload['data']['active'])
         self.assertEqual(204, self.gate()[0])
 
     def test_expiry_denies_every_write_retains_reads_and_login(self):
         self.assertEqual(200, self.register()[0])
-        self.now += 72 * 3600_000
+        self.now = NOW + 72 * 3600_000
         for method in service.WRITE_METHODS:
             with self.subTest(method=method):
                 self.assertEqual(403, self.gate(method)[0])
@@ -240,7 +241,7 @@ class HttpTests(unittest.TestCase):
 
     def test_cross_account_header_spoof_does_not_grant_other_account_rights(self):
         self.register()
-        self.now += 72 * 3600_000
+        self.now = NOW + 72 * 3600_000
         self.register('bob')
         self.assertEqual(403, self.gate(extra={'X-User': 'bob', 'X-Account-ID': 'instance:bob:1'})[0])
         self.assertEqual(204, self.gate(authorization=basic('bob'))[0])

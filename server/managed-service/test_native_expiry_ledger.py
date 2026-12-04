@@ -63,7 +63,9 @@ class NativeProvider:
         if account is None:
             created = self.clock()
             account = SftpgoAccount(username, f'instance:{len(self.accounts) + 100}:{created}',
-                                    created, operation_id, expiration_date_ms=(created + TRIAL_MS
+                                    created, operation_id, expiration_date_ms=(
+                                        (extend_ms(created + TRIAL_MS, 'calendar_year', 0)
+                                         if operation_id.startswith('registration_grace_') else created + TRIAL_MS)
                                         if self.native_create else 0))
             self.accounts[username] = account
             self.passwords[username] = password
@@ -181,12 +183,15 @@ class NativeExpiryLedgerTests(unittest.TestCase):
     def legacy_renew(self, username='ordinary', message='message-1'):
         return renewal(self.make(native_expiry=False), message, username)
 
-    def test_native_trial_initial_expiry_and_confirmed_target_are_72_hours(self):
+    def test_native_trial_ledger_target_and_raw_expiry_are_distinct(self):
         self.assertTrue(self.ledger.assert_native_migration_ready())
         result = self.register()
         self.assertEqual(self.now + TRIAL_MS, result['expires_ms'])
         self.assertEqual('confirmed', result['state'])
-        self.assertEqual(result['expires_ms'], self.accounts.lookup('newuser').expiration_date_ms)
+        raw = extend_ms(self.now + TRIAL_MS, 'calendar_year', 0)
+        self.assertEqual(raw, self.accounts.lookup('newuser').expiration_date_ms)
+        receipt = self.query('SELECT target_ms,observed_ms FROM managed_native_applications')
+        self.assertEqual((result['expires_ms'], raw), tuple(receipt))
         self.assertEqual(result['expires_ms'], self.make().expiry(self.identity()))
         self.assertEqual(1, self.query('SELECT COUNT(*) FROM managed_native_applications')[0])
         self.assertEqual(0, self.query('SELECT COUNT(*) FROM managed_gate_applications')[0])
@@ -207,7 +212,7 @@ class NativeExpiryLedgerTests(unittest.TestCase):
         self.assertEqual(NOW + 5000 + TRIAL_MS, result['expires_ms'])
         self.assertEqual(NOW, self.query('SELECT requested_ms FROM registration_trials')[0])
 
-    def test_provisional_expiry_later_than_provider_creation_plus_72h_is_not_confirmed(self):
+    def test_provisional_expiry_later_than_provider_creation_deadline_is_not_confirmed(self):
         original = self.accounts.create_or_recover
         def skewed_create(*args):
             account = original(*args)
@@ -223,6 +228,7 @@ class NativeExpiryLedgerTests(unittest.TestCase):
 
     def test_paid_target_explains_higher_expiry_on_registration_retry(self):
         trial = self.register()
+        self.now += TRIAL_MS + 1000
         paid = renewal(self.ledger)
         self.assertEqual(trial, self.register())
         self.assertEqual(paid['target_ms'], self.accounts.lookup('newuser').expiration_date_ms)
@@ -250,7 +256,8 @@ class NativeExpiryLedgerTests(unittest.TestCase):
         self.register()
         first = renewal(self.ledger)
         self.assertEqual(extend_ms(self.now, 'calendar_year', 0), first['target_ms'])
-        self.assertEqual(first['target_ms'], self.accounts.lookup('newuser').expiration_date_ms)
+        self.assertEqual(extend_ms(NOW + TRIAL_MS, 'calendar_year', 0), self.accounts.lookup('newuser').expiration_date_ms)
+        self.assertEqual([], self.accounts.writes)
         self.now = first['target_ms'] + 1
         second = renewal(self.ledger, 'message-2')
         self.assertEqual(extend_ms(self.now, 'calendar_year', 0), second['target_ms'])
@@ -263,7 +270,7 @@ class NativeExpiryLedgerTests(unittest.TestCase):
         with patch.object(self.accounts, 'authenticate_basic', wraps=self.accounts.authenticate_basic) as authenticate:
             account = auth.authenticate_account(headers)
             self.assertEqual(1, authenticate.call_count)
-            self.assertEqual(self.now + TRIAL_MS, account.expiration_date_ms)
+            self.assertEqual(extend_ms(self.now + TRIAL_MS, 'calendar_year', 0), account.expiration_date_ms)
             self.assertEqual(1, account.status)
             self.assertTrue(self.ledger.entitlement(account)['active'])
         self.assertEqual(self.identity(), auth.authenticate(headers))
@@ -273,7 +280,8 @@ class NativeExpiryLedgerTests(unittest.TestCase):
                 auth.authenticate_account(headers)
 
     def test_expired_trial_refuses_all_methods_without_changing_status(self):
-        target = self.register()['expires_ms']
+        self.register()
+        target = self.accounts.lookup('newuser').expiration_date_ms
         gate = AccountWriteGate(enabled=True, authenticator=SftpgoBasicAuthenticator(self.accounts),
                                 ledger=self.ledger, clock=lambda: self.now)
         headers = {'Authorization': 'Basic ' + base64.b64encode(b'newuser:password').decode()}
@@ -299,6 +307,7 @@ class NativeExpiryLedgerTests(unittest.TestCase):
 
     def test_lost_remote_response_retries_same_fixed_target_once(self):
         self.register()
+        self.now += TRIAL_MS + 1000
         self.accounts.lose_write_response = True
         first = renewal(self.ledger)
         self.assertEqual('retry_required', first['status'])
@@ -335,6 +344,7 @@ class NativeExpiryLedgerTests(unittest.TestCase):
 
     def test_crash_after_remote_write_rolls_back_receipt_then_repairs(self):
         self.register()
+        self.now += TRIAL_MS + 1000
         with patch.object(self.ledger, '_write_native_application', side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 renewal(self.ledger)
@@ -396,7 +406,8 @@ class NativeExpiryLedgerTests(unittest.TestCase):
         self.assertEqual(0, self.accounts.lookup('newuser').expiration_date_ms)
         native = self.make()
         self.assertEqual(old, native.register('newuser', 'password'))
-        self.assertEqual(old['expires_ms'], self.accounts.lookup('newuser').expiration_date_ms)
+        self.assertEqual(extend_ms(old['expires_ms'], 'calendar_year', 0),
+                         self.accounts.lookup('newuser').expiration_date_ms)
         self.assertTrue(native.assert_native_migration_ready())
 
     def test_migration_only_bound_confirmed_records_not_unknown_or_username_legacy(self):
@@ -420,7 +431,7 @@ class NativeExpiryLedgerTests(unittest.TestCase):
         with patch.object(self.accounts, 'create_or_recover', side_effect=interrupted):
             with self.assertRaises(KeyboardInterrupt):
                 self.register()
-        self.assertEqual(self.now + TRIAL_MS, self.accounts.lookup('newuser').expiration_date_ms)
+        self.assertEqual(extend_ms(self.now + TRIAL_MS, 'calendar_year', 0), self.accounts.lookup('newuser').expiration_date_ms)
         self.assertEqual(1, self.query('SELECT COUNT(*) FROM managed_native_registration_intents')[0])
         self.assertTrue(self.make().assert_native_migration_ready())
         with patch.object(self.accounts, 'observed_account_expiry', return_value=0):
@@ -447,7 +458,7 @@ class NativeExpiryLedgerTests(unittest.TestCase):
         created = self.accounts.lookup('newuser').created_at_ms
         self.assertEqual(0, self.query('SELECT COUNT(*) FROM managed_account_bindings')[0])
         self.assertIsNone(self.query('SELECT account_id FROM managed_registration_proofs')[0])
-        self.now = created + TRIAL_MS + 1
+        self.now = extend_ms(created + TRIAL_MS, 'calendar_year', 0) + 1
         with self.assertRaisesRegex(OrderError, 'AUTHENTICATION_REQUIRED'):
             self.make().register('newuser', 'password')
         self.assertEqual('pending', self.query('SELECT state FROM registration_trials')[0])
@@ -540,6 +551,7 @@ class NativeExpiryLedgerTests(unittest.TestCase):
 
     def test_old_applying_and_new_message_interleaving_cannot_reduce_new_target(self):
         self.register()
+        self.now += TRIAL_MS + 1000
         self.accounts.lose_write_response = True
         old = renewal(self.ledger)
         self.assertEqual('retry_required', old['status'])

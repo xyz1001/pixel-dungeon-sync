@@ -252,7 +252,7 @@ class LedgerGateTests(unittest.TestCase):
         self.assertEqual({'created_ms': self.now, 'expires_ms': self.now + TRIAL_MS, 'state': 'confirmed'}, result)
         identity = self.identity('newuser')
         self.assertEqual(result['expires_ms'], self.ledger.expiry(identity))
-        self.now += TRIAL_MS + 1
+        self.now = result['expires_ms'] + 1
         self.assertEqual(result, self.make().register('newuser', 'new-password'))
         self.assertEqual(2, self.accounts.auth_calls)
         with self.assertRaisesRegex(OrderError, 'AUTHENTICATION_REQUIRED'):
@@ -284,6 +284,20 @@ class LedgerGateTests(unittest.TestCase):
         self.assertEqual(account.created_at_ms, result['created_ms'])
         self.assertEqual(account.created_at_ms + TRIAL_MS, result['expires_ms'])
         self.assertEqual(account.registration_operation_id, self.query('SELECT operation_id FROM registration_trials')[0])
+
+    def test_legacy_pending_and_confirmed_registration_keeps_original_72_hours(self):
+        operation = 'registration_' + 'a' * 32
+        with self.ledger.journal.transaction() as db:
+            db.execute("INSERT INTO registration_trials(owner,operation_id,requested_ms,state) VALUES(?,?,?,'pending')",
+                       ('newuser', operation, self.now))
+            db.execute("INSERT INTO managed_registration_proofs(operation_id,owner) VALUES(?,?)",
+                       (operation, 'newuser'))
+        created = self.now
+        pending = self.ledger.register('newuser', 'password')
+        self.assertEqual(created + TRIAL_MS, pending['expires_ms'])
+        self.now += 10000
+        self.assertEqual(pending, self.make().register('newuser', 'password'))
+        self.assertEqual(operation, self.query('SELECT operation_id FROM registration_trials')[0])
 
     def test_registration_unconfirmed_receipt_does_not_grant_and_retries_fixed_expiry(self):
         with patch.object(self.ledger.applications, 'observed_expiry', return_value=None):
