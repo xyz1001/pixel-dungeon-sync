@@ -106,9 +106,11 @@ snapshot proofs. UI alignment does not change transaction/backup guarantees.
 Compact header/status, Upload/Restore actions, selected/default restoration target
 and two-lane history. Keep the approved Launch Game action and real naming.
 Home has no details toggle or expanded diagnostic content.
-Local is left, cloud right. Visible nodes share rows by save-content time in
-newest-first order; local current/baseline are not pinned to row 0/1. Equal-time
-nodes in different lanes may align. Preserve true parents and transfer direction.
+Local is left, cloud right. Simple history puts unmatched local progress at the
+top and keeps the local baseline aligned with its matching cloud record. Matching
+local progress aligns with its cloud record instead. Legacy history orders rows
+newest-first by record time, and equal-time nodes in different lanes may align.
+Preserve true parents and transfer direction.
 Straight edges attach to measured card centers/edges, with the arrowhead outside
 the card; same-column edges remain in that column. No separate time axis.
 On narrow screens preserve readable lane/card widths and scroll the history region,

@@ -80,6 +80,12 @@ class SharedHistoryRenderTest {
                 render(scene, "history-simple-content-ids-$width")
                 val layout = assertNotNull(observed.layout)
                 assertEquals(5, layout.cards.size)
+                val currentCard = layout.cards.getValue("local-current")
+                val baselineCard = layout.cards.getValue("local-baseline")
+                assertTrue(currentCard.bottom < baselineCard.top)
+                assertEquals(layout.cards.getValue(hashes.last()).center.y, baselineCard.center.y)
+                val change = layout.arrows.single { it.edge.dashed }
+                assertTrue(change.tip.y < change.start.y)
                 assertTrue(layout.cards.values.all { it.left >= 0 && it.right <= layout.width })
                 assertTrue(layout.cards.getValue(hashes.last()).height > layout.cards.getValue(hashes.first()).height,
                     "long names wrap; an empty name adds no placeholder row")

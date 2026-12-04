@@ -100,8 +100,9 @@ class SimpleHistoryPresentationTest {
   val v = view(listOf(node(3, 2), node(2, 1), node(1)), 4, 2)
   val baseline = v.nodes.single { it.id == "local-baseline" }
   val current = v.nodes.single { it.id == "local-current" }
+  assertEquals(0, current.row)
+  assertEquals(listOf(1, 2, 3), v.nodes.filter { it.column == 0 }.map { it.row })
   assertEquals(v.nodes.single { it.id == id(2) }.row, baseline.row)
-  assertNotEquals(baseline.row, current.row)
   assertFalse(baseline.dirty); assertTrue(current.dirty)
   assertEquals(setOf(HistoryEdge("local-baseline", id(2), sameContent = true), HistoryEdge("local-baseline", "local-current", dashed = true)), localEdges(v).toSet())
   visibleEdges(v)
@@ -111,7 +112,10 @@ class SimpleHistoryPresentationTest {
   for (baseline in listOf(2, 3, null)) {
    val v = view(listOf(node(3, 2), node(2)), 2, baseline)
    assertNull(v.nodes.find { it.id == "local-baseline" })
-   assertFalse(v.nodes.single { it.id == "local-current" }.dirty)
+   val current = v.nodes.single { it.id == "local-current" }
+   assertFalse(current.dirty)
+   assertEquals(1, current.row)
+   assertEquals(v.nodes.single { it.id == id(2) }.row, current.row)
    assertEquals(listOf(HistoryEdge("local-current", id(2), sameContent = true)), localEdges(v))
   }
  }
@@ -130,9 +134,13 @@ class SimpleHistoryPresentationTest {
   val first = view(nodes, 21, 1)
   val second = view(nodes, 21, 1, 1)
   assertEquals(2, first.pages); assertEquals(20, first.rows); assertEquals(1, second.rows)
-  assertNotNull(first.nodes.find { it.id == "local-baseline" }); assertNotNull(second.nodes.find { it.id == "local-current" })
-  assertEquals(listOf(HistoryEdge("local-baseline", id(1), sameContent = true)), localEdges(first))
-  assertTrue(localEdges(second).isEmpty()); visibleEdges(first); visibleEdges(second)
+  assertEquals(0, first.nodes.single { it.id == "local-current" }.row)
+  assertNull(first.nodes.find { it.id == "local-baseline" })
+  assertEquals(0, second.nodes.single { it.id == "local-baseline" }.row)
+  assertNull(second.nodes.find { it.id == "local-current" })
+  assertTrue(localEdges(first).isEmpty())
+  assertEquals(listOf(HistoryEdge("local-baseline", id(1), sameContent = true)), localEdges(second))
+  visibleEdges(first); visibleEdges(second)
   assertEquals(1, view(nodes, 21, 1, 99).page)
  }
 

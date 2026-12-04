@@ -143,8 +143,11 @@ data class HistoryPresentation(
   @JvmStatic fun plays(value: Int?): String = if (value == 1) CoreMessages.ONE_GAME_PLAYED.text() else CoreMessages.TEXT_1_S_GAMES_PLAYED.text(value ?: 0)
 
   /**
-   * Assign global newest-first history-record rows before paging. Equal-time children precede
-   * parents with stable IDs for unrelated branches. Opposite lanes can share a row, while two
+   * Assign global rows before paging. Simple history keeps unmatched local progress at the top
+   * and aligns the local baseline with its cloud record.
+   *
+   * Legacy history is newest-first. Equal-time children precede parents with stable IDs for
+   * unrelated branches. Opposite lanes can share a row, while two
    * nodes in one lane cannot. Exact complete file maps share one cloud card, displaying the newest
    * member's record time. Local content is paired with the matching card. Only unmatched local
    * progress uses its own save-file time. Unknown times sort last.
@@ -159,13 +162,14 @@ data class HistoryPresentation(
     val matchingCurrent=ordered.firstOrNull {it.hashId==simple.currentId}
     val baseline=ordered.firstOrNull {it.hashId==state.baseline}
     val showBaseline=simple.currentId!=null && matchingCurrent==null && baseline!=null
-    val baselineRow=ordered.indexOf(baseline)
+    // Move the extra local-progress row to the top without separating the baseline pair.
+    val cloudRowOffset=if(showBaseline)1 else 0
     val all=ordered.mapIndexed {row,node->HistoryNode(
      node.hashId,node.hashId,node.name,
      node.operation?.let { time(it.preparedAt) }.orEmpty(),
      node.operation?.device?.let { pdsync.i18n.SharedMessages.DEVICE_NAME.text(it.label) }.orEmpty(),
      if(node.hashId==simple.latest)CoreMessages.CURRENT_CLOUD_BRANCH.text() else CoreMessages.CLOUD_HISTORY.text(),
-     0,if(showBaseline && row>baselineRow)row+1 else row,
+     0,row+cloudRowOffset,
      selectable=true,cloudHead=node.hashId==simple.latest,contentId=node.hashId)
     }.toMutableList()
     if(showBaseline) {
@@ -173,12 +177,12 @@ data class HistoryPresentation(
      all+=HistoryNode("local-baseline",node.hashId,node.name,
       node.operation?.let { time(it.preparedAt) }.orEmpty(),
       node.operation?.device?.let { pdsync.i18n.SharedMessages.DEVICE_NAME.text(it.label) }.orEmpty(),
-      CoreMessages.SYNCED_TO_CLOUD.text(),1,baselineRow,contentId=node.hashId)
+      CoreMessages.SYNCED_TO_CLOUD.text(),1,ordered.indexOf(node)+cloudRowOffset,contentId=node.hashId)
     }
     if(simple.currentId!=null)all+=HistoryNode("local-current",null,state.currentName,
      simple.localModifiedAt?.let { time(it) }.orEmpty(),simple.localDevice?.let { pdsync.i18n.SharedMessages.DEVICE_NAME.text(it.label) }.orEmpty(),
      if(matchingCurrent!=null)CoreMessages.SYNCED_TO_CLOUD.text() else CoreMessages.NOT_SYNCED_TO_CLOUD.text(),
-     1,if(showBaseline)baselineRow+1 else ordered.indexOf(matchingCurrent).coerceAtLeast(0),
+     1,ordered.indexOf(matchingCurrent).coerceAtLeast(0),
      dirty=matchingCurrent==null,contentId=simple.currentId)
     val totalRows=maxOf(1,all.maxOfOrNull {it.row+1}?:0)
     val pages=maxOf(1,(totalRows+PAGE_SIZE-1)/PAGE_SIZE);val page=requestedPage.coerceIn(0,pages-1)
