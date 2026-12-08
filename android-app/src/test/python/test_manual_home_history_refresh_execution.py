@@ -110,7 +110,8 @@ class ManualHomeHistoryRefreshExecution(unittest.TestCase):
         self.assertNotIn('this.busy = true', reader)
         failure = body(MAIN, 'void m149lambda$work$1$iogithubxyz1001pdsyncandroidMainActivity(')
         self.assertIn('this.busy = false', failure)
-        self.assertIn('if (!(exc instanceof StaleArchiveReadException)) reportError(exc)', failure)
+        self.assertIn('if (!(exc instanceof StaleArchiveReadException)) {', failure)
+        self.assertIn('reportError(exc);', failure)
         self.assertIn('SyncRuntime.requireOfficialSyncAccess', reader)
         for write_gate in ('private boolean canHomeUpload()', 'private boolean canHomeRestore()'):
             self.assertIn('homeAccountAccessAvailable()', body(MAIN, write_gate))

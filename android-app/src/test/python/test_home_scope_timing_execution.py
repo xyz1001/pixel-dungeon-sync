@@ -19,12 +19,18 @@ def declaration(signature):
 
 
 class HomeScopeTimingExecution(unittest.TestCase):
-    def run_java(self, fixture, methods):
+    def run_java(self, fixture, methods, extra_files=None):
         with tempfile.TemporaryDirectory(prefix='pdsync-home-scope-timing-') as tmp:
             source = Path(tmp) / 'MainActivity.java'
             source.write_text(fixture.replace('/* METHODS */', methods))
+            sources = [str(source)]
+            for rel_path, content in (extra_files or {}).items():
+                extra = Path(tmp) / rel_path
+                extra.parent.mkdir(parents=True, exist_ok=True)
+                extra.write_text(content)
+                sources.append(str(extra))
             java = os.environ.get('JAVA_BIN', 'java')
-            compiled = subprocess.run([java, '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-d', tmp, str(source)], capture_output=True, text=True)
+            compiled = subprocess.run([java, '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-d', tmp, *sources], capture_output=True, text=True)
             self.assertEqual(0, compiled.returncode, compiled.stderr)
             result = subprocess.run([java, '-cp', tmp, 'MainActivity'], capture_output=True, text=True)
             self.assertEqual(0, result.returncode, result.stderr)
@@ -150,10 +156,11 @@ class MainActivity {
   static void failure(DiagnosticTrace trace,DiagnosticStage stage,Throwable e){trace.failed=true;trace.record(stage);}
  }
  static class SyncRuntime{static final Object OPERATION_LOCK=new Object();}
+ static class BridgeDiagnostics{static String code(Throwable error){return null;}}
  static class StaleArchiveReadException extends Exception{}
  static class Message{String text(){return "unavailable";}}
  static final Message COULD_NOT_READ_CONNECTION_SETTINGS_PLEASE_2=new Message();
- boolean destroyed,busy=true,sharedReloadPending,renderFails;String connectionLoadError;int rendered,errors,done;
+ boolean destroyed,busy=true,sharedReloadPending,renderFails;String connectionLoadError,notice;int rendered,errors,done;
  List<Runnable> queued=new ArrayList<>();
  boolean isDestroyed(){return destroyed;}
  void runOnUiThread(Runnable action){queued.add(action);}
@@ -172,7 +179,7 @@ class MainActivity {
    a.m150lambda$work$2$iogithubxyz1001pdsyncandroidMainActivity(()->{
     check(trace.scopes.get(0).closed,"lock wait not closed before work");
     if(value==1)throw new java.io.IOException("read failed");return "ok";
-   },result->{a.done++;if(value==2)throw new java.io.IOException("callback failed");},trace);
+   },result->{a.done++;if(value==2)throw new java.io.IOException("callback failed");},trace,false);
    check(trace.finished==0 && a.queued.size()==1,"finished before queued UI callback");
    if(scenario==3)a.destroyed=true;if(scenario==4)a.renderFails=true;
    try{a.queued.remove(0).run();if(scenario==4)throw new AssertionError("render error swallowed");}
@@ -185,7 +192,10 @@ class MainActivity {
   }
  }
 }
-''', methods)
+''', methods, extra_files={
+            'pdsync/i18n/UiText.java': 'package pdsync.i18n;\npublic interface UiText { String text(); }\n',
+            'pdsync/i18n/ManualUploadFailureMessage.java': 'package pdsync.i18n;\npublic final class ManualUploadFailureMessage {\n public static UiText find(Object action, boolean officialAccount, Throwable error) { return null; }\n}\n',
+        })
         work = body(MAIN, 'private <T> void work(DiagnosticAction action, String str, final Task<T> task, final Done<T> done, boolean preserveAutomaticHistory)')
         self.assertLess(work.index('DiagnosticPhase.QUEUE_WAIT'), work.index('this.f9io.execute'))
         self.assertLess(work.index('queueWait.close()'), work.index('MainActivity.this.m150lambda$work$2'))
